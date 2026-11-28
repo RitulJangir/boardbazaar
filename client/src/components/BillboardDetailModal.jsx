@@ -3,9 +3,18 @@ import { X, MapPin, MessageCircle, Maximize2, Eye, Sun, ShieldCheck, Calendar } 
 import BillboardThumb from './BillboardThumb';
 import { api, formatINR } from '../api';
 
-export default function BillboardDetailModal({ board, user, onClose, onRequireAuth, onBooked, onStartChat }) {
+export default function BillboardDetailModal({
+  board,
+  user,
+  onClose,
+  onRequireAuth,
+  onBooked,
+  onStartChat,
+  onUserUpdated
+}) {
   const [campaignName, setCampaignName] = useState('');
   const [companyName, setCompanyName] = useState(user?.company || '');
+  const [buyerPhone, setBuyerPhone] = useState(user?.phone || '');
   const [startDate, setStartDate] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() + 3);
@@ -28,9 +37,22 @@ export default function BillboardDetailModal({ board, user, onClose, onRequireAu
       onRequireAuth();
       return;
     }
+
     setError('');
     setLoading(true);
     try {
+      // If user signed in with Google and has no phone saved yet, save it first
+      if (!user.phone) {
+        const digits = String(buyerPhone || '').replace(/\D/g, '');
+        if (digits.length < 10) {
+          setError('Please enter a valid 10-digit mobile number to confirm booking.');
+          setLoading(false);
+          return;
+        }
+        const { user: updatedUser } = await api.updatePhone(buyerPhone.trim());
+        onUserUpdated?.(updatedUser);
+      }
+
       const { booking } = await api.createBooking({
         billboard_id: board.id,
         campaign_name: campaignName,
@@ -170,6 +192,22 @@ export default function BillboardDetailModal({ board, user, onClose, onRequireAu
                   className="w-full rounded-lg border bg-white px-3 py-2 text-sm"
                 />
               </div>
+
+              {user && !user.phone && (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Your Mobile / WhatsApp Number *
+                  </label>
+                  <input
+                    required
+                    type="tel"
+                    value={buyerPhone}
+                    onChange={(e) => setBuyerPhone(e.target.value)}
+                    placeholder="+91 98765 43210"
+                    className="w-full rounded-lg border bg-white px-3 py-2 text-sm"
+                  />
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
