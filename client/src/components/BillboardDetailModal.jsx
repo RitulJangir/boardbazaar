@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
-import { X, MapPin, Phone, Maximize2, Eye, Sun, ShieldCheck, Calendar } from 'lucide-react';
+import { X, MapPin, MessageCircle, Maximize2, Eye, Sun, ShieldCheck, Calendar } from 'lucide-react';
 import BillboardThumb from './BillboardThumb';
 import { api, formatINR } from '../api';
 
-export default function BillboardDetailModal({ board, user, onClose, onRequireAuth, onBooked }) {
+export default function BillboardDetailModal({ board, user, onClose, onRequireAuth, onBooked, onStartChat }) {
   const [showPhone, setShowPhone] = useState(false);
   const [campaignName, setCampaignName] = useState('');
   const [companyName, setCompanyName] = useState(user?.company || '');
