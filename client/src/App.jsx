@@ -1,13 +1,14 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import {
   Search, MapPin, PlusCircle, Heart, SlidersHorizontal,
-  Building2, CalendarCheck, LogOut, User, Trash2, CheckCircle2, X
+  Building2, CalendarCheck, LogOut, User, Trash2, CheckCircle2, X, MessageCircle
 } from 'lucide-react';
 import { api, formatINR, getToken, setToken } from './api';
 import BillboardThumb from './components/BillboardThumb';
 import AuthModal from './components/AuthModal';
 import PostBillboardModal from './components/PostBillboardModal';
 import BillboardDetailModal from './components/BillboardDetailModal';
+import ChatPanel from './components/ChatPanel';
 
 const CITIES = ['All India', 'Bengaluru', 'Mumbai', 'Delhi NCR', 'Hyderabad', 'Pune', 'Chennai', 'Kolkata', 'Ahmedabad'];
 const CATEGORIES = ['All', 'Hoarding', 'Digital LED', 'Unipole', 'Gantry', 'Bus Shelter', 'Mall Facade'];
@@ -22,7 +23,7 @@ const BUDGET_PRESETS = [
 
 export default function App() {
   const [user, setUser] = useState(null);
-  const [tab, setTab] = useState('browse'); // browse | saved | rentals | listings
+  const [tab, setTab] = useState('browse'); // browse | chats | saved | rentals | listings
   const [billboards, setBillboards] = useState([]);
   const [facets, setFacets] = useState({ categories: {}, cities: {}, localities: [] });
   const [loading, setLoading] = useState(true);
@@ -51,12 +52,13 @@ export default function App() {
   const [showAuth, setShowAuth] = useState(false);
   const [showPost, setShowPost] = useState(false);
   const [selectedBoard, setSelectedBoard] = useState(null);
+  const [activeChatId, setActiveChatId] = useState(null);
   const [toast, setToast] = useState('');
 
-  const notify = (msg) => {
+  const notify = useCallback((msg) => {
     setToast(msg);
     setTimeout(() => setToast(''), 3200);
-  };
+  }, []);
 
   // Restore user session on load
   useEffect(() => {
@@ -86,7 +88,7 @@ export default function App() {
     } finally {
       setLoading(false);
     }
-  }, [filters]);
+  }, [filters, notify]);
 
   useEffect(() => {
     const timer = setTimeout(fetchBillboards, 180);
@@ -173,6 +175,17 @@ export default function App() {
       await api.updateBookingStatus(id, status);
       refreshUserData();
       notify(`Booking marked ${status}`);
+    } catch (err) {
+      notify(err.message);
+    }
+  };
+
+  const handleStartChat = async (boardId) => {
+    try {
+      const { conversation } = await api.startChat(boardId);
+      setSelectedBoard(null);
+      setActiveChatId(conversation.id);
+      setTab('chats');
     } catch (err) {
       notify(err.message);
     }
@@ -394,6 +407,7 @@ export default function App() {
                   onClick={() => {
                     setToken('');
                     setUser(null);
+                    setActiveChatId(null);
                     setTab('browse');
                     notify('Logged out');
                   }}
@@ -427,6 +441,7 @@ export default function App() {
           <div className="mx-auto flex max-w-7xl items-center gap-2 overflow-x-auto px-4 py-2 text-sm">
             {[
               { id: 'browse', label: 'Browse All', icon: Building2 },
+              { id: 'chats', label: 'Chats', icon: MessageCircle },
               { id: 'saved', label: `Saved (${favoriteIds.size})`, icon: Heart },
               { id: 'rentals', label: `My Rentals (${buyerBookings.length})`, icon: CalendarCheck },
               { id: 'listings', label: `Seller Hub (${myBoards.length})`, icon: PlusCircle }
@@ -571,6 +586,15 @@ export default function App() {
               )}
             </section>
           </div>
+        )}
+
+        {/* CHATS TAB */}
+        {tab === 'chats' && user && (
+          <ChatPanel
+            user={user}
+            initialConversationId={activeChatId}
+            onNotify={notify}
+          />
         )}
 
         {/* SAVED TAB */}
@@ -786,6 +810,7 @@ export default function App() {
             setTab('rentals');
             notify('Campaign booking confirmed!');
           }}
+          onStartChat={handleStartChat}
         />
       )}
 
