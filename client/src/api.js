@@ -62,6 +62,18 @@ export const api = {
   // Favorites
   getFavorites: () => request('/favorites'),
   toggleFavorite: (billboardId) => request(`/favorites/${billboardId}`, { method: 'POST' })
+  // OLX-style Chat & Seller WhatsApp Access
+  startChat: (billboard_id) =>
+    request('/chat/start', { method: 'POST', body: JSON.stringify({ billboard_id }) }),
+  getChats: () => request('/chat'),
+  getChatMessages: (id) => request(`/chat/${id}/messages`),
+  sendChatMessage: (id, body) =>
+    request(`/chat/${id}/messages`, { method: 'POST', body: JSON.stringify({ body }) }),
+  setWhatsAppAccess: (id, approved, whatsapp_number = '') =>
+    request(`/chat/${id}/whatsapp-access`, {
+      method: 'PATCH',
+      body: JSON.stringify({ approved, whatsapp_number })
+    }),
 };
 
 export function formatINR(amount) {
