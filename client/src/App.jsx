@@ -786,20 +786,23 @@ export default function App() {
       )}
 
       {showPost && (
-        <PostBillboardModal
-          onClose={() => setShowPost(false)}
-          onCreated={() => {
-            fetchBillboards();
-            refreshUserData();
-            notify('Billboard published live!');
-          }}
-        />
-      )}
+              <PostBillboardModal
+                user={user}
+                onUserUpdated={setUser}
+                onClose={() => setShowPost(false)}
+                onCreated={() => {
+                  fetchBillboards();
+                  refreshUserData();
+                  notify('Billboard published live!');
+                }}
+              />
+            )}
 
       {selectedBoard && (
         <BillboardDetailModal
           board={selectedBoard}
           user={user}
+          onUserUpdated={setUser}
           onClose={() => setSelectedBoard(null)}
           onRequireAuth={() => {
             setSelectedBoard(null);
