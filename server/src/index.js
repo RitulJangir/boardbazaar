@@ -11,6 +11,7 @@ const authRoutes = require('./routes/auth');
 const billboardRoutes = require('./routes/billboards');
 const bookingRoutes = require('./routes/bookings');
 const favoriteRoutes = require('./routes/favorites');
+const chatRoutes = require('./routes/chat');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -66,6 +67,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/billboards', billboardRoutes);
 app.use('/api/bookings', bookingRoutes);
 app.use('/api/favorites', favoriteRoutes);
+app.use('/api/chat', chatRoutes);
 
 // Serve built React frontend in production (single-server deployment)
 const clientDist = path.join(__dirname, '..', '..', 'client', 'dist');
