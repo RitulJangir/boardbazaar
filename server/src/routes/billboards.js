@@ -3,7 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const multer = require('multer');
 const { v4: uuidv4 } = require('uuid');
-const { db } = require('../db');
+const { db, getPool } = require('../db');
 const { requireAuth } = require('../middleware/auth');
 
 const router = express.Router();
@@ -144,7 +144,7 @@ router.post('/', requireAuth, upload.single('image'), async (req, res, next) => 
       title, category, city, locality, landmark,
       width_ft, height_ft, monthly_price, lighting,
       traffic, daily_impressions, min_months, printing_cost,
-      description, image_url
+      description, image_url, seller_phone
     } = req.body;
 
     if (!title || !category || !city || !locality || !width_ft || !height_ft || !monthly_price) {
@@ -152,6 +152,21 @@ router.post('/', requireAuth, upload.single('image'), async (req, res, next) => 
     }
 
     const seller = await db.findUserById(req.user.id);
+    const contactPhone = String(
+      seller_phone || (seller ? seller.phone : '') || req.user.phone || ''
+    ).trim();
+
+    // Auto-save phone to the user's profile if they signed in via Google without one
+    if (contactPhone.replace(/\D/g, '').length >= 10 && (!seller || !seller.phone)) {
+      const pool = getPool();
+      if (pool) {
+        await pool.query(
+          `UPDATE users SET phone = $1 WHERE id = $2 AND COALESCE(phone, '') = ''`,
+          [contactPhone, req.user.id]
+        );
+      }
+    }
+
     const uploadedPath = req.file
       ? await saveUploadedImage(req.file)
       : (image_url || '').trim();
@@ -178,7 +193,7 @@ router.post('/', requireAuth, upload.single('image'), async (req, res, next) => 
       description: (description || '').trim(),
       image_url: uploadedPath,
       seller_name: seller ? seller.name : req.user.name,
-      seller_phone: seller ? seller.phone : req.user.phone,
+      seller_phone: contactPhone,
       created_at: new Date().toISOString()
     });
 
