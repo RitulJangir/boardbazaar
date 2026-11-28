@@ -187,6 +187,14 @@ router.patch('/:id/whatsapp-access', requireAuth, async (req, res, next) => {
       [approved, finalNumber, req.params.id]
     );
 
+    // Save the seller's WhatsApp number to their profile if it is currently empty
+    if (approved && finalNumber) {
+      await pool.query(
+        `UPDATE users SET phone = $1 WHERE id = $2 AND COALESCE(phone, '') = ''`,
+        [finalNumber, req.user.id]
+      );
+    }
+
     const { rows } = await pool.query(`${CONVERSATION_SELECT} WHERE c.id = $2`, [req.user.id, req.params.id]);
     res.json({ conversation: rows[0] });
   } catch (err) {
