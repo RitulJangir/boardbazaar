@@ -39,6 +39,8 @@ export const api = {
   googleLogin: (credential) =>
     request('/auth/google', { method: 'POST', body: JSON.stringify({ credential }) }),
   me: () => request('/auth/me'),
+  updatePhone: (phone) =>
+    request('/auth/phone', { method: 'PATCH', body: JSON.stringify({ phone }) }),
 
   // Billboards
   getBillboards: (params = {}) => {
