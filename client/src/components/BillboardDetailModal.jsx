@@ -111,7 +111,13 @@ export default function BillboardDetailModal({ board, user, onClose, onRequireAu
               </div>
               <button
                 type="button"
-                onClick={() => setShowPhone(!showPhone)}
+                onClick={() => {
+                  if (!user) {
+                    onRequireAuth();
+                    return;
+                  }
+                  setShowPhone(!showPhone);
+                }}
                 className="flex items-center gap-2 rounded-lg border border-brand-900 px-3.5 py-2 text-xs font-semibold text-brand-900 hover:bg-brand-900 hover:text-white"
               >
                 <Phone className="h-3.5 w-3.5" />
