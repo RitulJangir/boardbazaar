@@ -4,7 +4,6 @@ import BillboardThumb from './BillboardThumb';
 import { api, formatINR } from '../api';
 
 export default function BillboardDetailModal({ board, user, onClose, onRequireAuth, onBooked, onStartChat }) {
-  const [showPhone, setShowPhone] = useState(false);
   const [campaignName, setCampaignName] = useState('');
   const [companyName, setCompanyName] = useState(user?.company || '');
   const [startDate, setStartDate] = useState(() => {
@@ -79,19 +78,19 @@ export default function BillboardDetailModal({ board, user, onClose, onRequireAu
             </div>
 
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="rounded-xl bg-slate-50 p-3 border">
+              <div className="rounded-xl border bg-slate-50 p-3">
                 <div className="flex items-center gap-1 text-xs text-slate-500"><Maximize2 className="h-3.5 w-3.5" /> Size</div>
                 <div className="mt-1 text-sm font-bold">{board.width_ft} × {board.height_ft} ft</div>
               </div>
-              <div className="rounded-xl bg-slate-50 p-3 border">
+              <div className="rounded-xl border bg-slate-50 p-3">
                 <div className="flex items-center gap-1 text-xs text-slate-500"><Sun className="h-3.5 w-3.5" /> Lighting</div>
                 <div className="mt-1 text-sm font-bold">{board.lighting}</div>
               </div>
-              <div className="rounded-xl bg-slate-50 p-3 border">
+              <div className="rounded-xl border bg-slate-50 p-3">
                 <div className="flex items-center gap-1 text-xs text-slate-500"><Eye className="h-3.5 w-3.5" /> Impressions</div>
                 <div className="mt-1 text-sm font-bold">{Math.round(board.daily_impressions / 1000)}k / day</div>
               </div>
-              <div className="rounded-xl bg-slate-50 p-3 border">
+              <div className="rounded-xl border bg-slate-50 p-3">
                 <div className="flex items-center gap-1 text-xs text-slate-500"><ShieldCheck className="h-3.5 w-3.5" /> Traffic</div>
                 <div className="mt-1 text-sm font-bold">{board.traffic}</div>
               </div>
@@ -109,20 +108,26 @@ export default function BillboardDetailModal({ board, user, onClose, onRequireAu
                 <div className="text-xs text-slate-500">Media Owner / Seller</div>
                 <div className="font-semibold text-slate-900">{board.seller_name}</div>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!user) {
-                    onRequireAuth();
-                    return;
-                  }
-                  setShowPhone(!showPhone);
-                }}
-                className="flex items-center gap-2 rounded-lg border border-brand-900 px-3.5 py-2 text-xs font-semibold text-brand-900 hover:bg-brand-900 hover:text-white"
-              >
-                <Phone className="h-3.5 w-3.5" />
-                {showPhone ? board.seller_phone : 'Show Seller Phone'}
-              </button>
+              {user && user.id === board.seller_id ? (
+                <span className="rounded-lg bg-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700">
+                  Your Listing
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!user) {
+                      onRequireAuth();
+                      return;
+                    }
+                    onStartChat?.(board.id);
+                  }}
+                  className="flex items-center gap-2 rounded-lg bg-brand-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  Chat with Seller
+                </button>
+              )}
             </div>
           </div>
 
@@ -139,7 +144,7 @@ export default function BillboardDetailModal({ board, user, onClose, onRequireAu
             </div>
 
             {error && (
-              <div className="mb-3 rounded-lg bg-red-50 p-2.5 text-xs text-red-700 border border-red-200">
+              <div className="mb-3 rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-700">
                 {error}
               </div>
             )}
