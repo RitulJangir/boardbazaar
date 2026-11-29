@@ -1,29 +1,113 @@
 const express = require('express');
 const path = require('path');
+const fs = require('fs');
 const multer = require('multer');
 const { v4: uuidv4 } = require('uuid');
-const { db } = require('../db');
+const { db, getPool } = require('../db');
 const { requireAuth } = require('../middleware/auth');
 
 const router = express.Router();
-
 const uploadDir = path.join(__dirname, '..', '..', 'uploads');
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, uploadDir),
-  filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase() || '.jpg';
-    cb(null, `bb-${Date.now()}-${uuidv4().slice(0, 6)}${ext}`);
+
+const ALLOWED_OWNER_TYPES = [
+  'Media Agency',
+  'Individual Property Owner',
+  'Commercial Building',
+  'Housing Society'
+];
+const ALLOWED_PERMIT_STATUSES = ['Verified Permit', 'Self-Declared'];
+
+let columnsEnsured = false;
+
+async function ensureBillboardColumns() {
+  if (columnsEnsured) return;
+  const pool = getPool();
+  if (!pool) return;
+  try {
+    await pool.query(`
+      ALTER TABLE billboards ADD COLUMN IF NOT EXISTS owner_type TEXT DEFAULT 'Media Agency';
+      ALTER TABLE billboards ADD COLUMN IF NOT EXISTS permit_status TEXT DEFAULT 'Self-Declared';
+    `);
+    columnsEnsured = true;
+  } catch (err) {
+    console.error('Could not ensure billboard metadata columns:', err.message);
   }
-});
+}
+
+async function attachMetadata(boards) {
+  if (!Array.isArray(boards) || boards.length === 0) return boards;
+  await ensureBillboardColumns();
+  const pool = getPool();
+  if (!pool) {
+    return boards.map((b) => ({
+      ...b,
+      owner_type: b.owner_type || 'Media Agency',
+      permit_status: b.permit_status || 'Self-Declared'
+    }));
+  }
+
+  try {
+    const ids = boards.map((b) => b.id);
+    const { rows } = await pool.query(
+      'SELECT id, owner_type, permit_status FROM billboards WHERE id = ANY($1::text[])',
+      [ids]
+    );
+    const metaMap = new Map(rows.map((r) => [r.id, r]));
+    return boards.map((b) => {
+      const m = metaMap.get(b.id);
+      return {
+        ...b,
+        owner_type: (m && m.owner_type) || b.owner_type || 'Media Agency',
+        permit_status: (m && m.permit_status) || b.permit_status || 'Self-Declared'
+      };
+    });
+  } catch (_err) {
+    return boards.map((b) => ({
+      ...b,
+      owner_type: b.owner_type || 'Media Agency',
+      permit_status: b.permit_status || 'Self-Declared'
+    }));
+  }
+}
 
 const upload = multer({
-  storage,
+  storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     if (/^image\/(jpeg|png|webp|gif)$/.test(file.mimetype)) cb(null, true);
     else cb(new Error('Only JPG, PNG, WEBP, or GIF images up to 5MB are allowed.'));
   }
 });
+
+async function saveUploadedImage(file) {
+  const ext = path.extname(file.originalname).toLowerCase() || '.jpg';
+  const fileName = `bb-${Date.now()}-${uuidv4().slice(0, 6)}${ext}`;
+  const privateKey = (process.env.IMAGEKIT_PRIVATE_KEY || '').trim();
+
+  if (privateKey) {
+    const form = new FormData();
+    form.append('file', `data:${file.mimetype};base64,${file.buffer.toString('base64')}`);
+    form.append('fileName', fileName);
+    form.append('folder', '/billboards');
+
+    const authHeader = `Basic ${Buffer.from(`${privateKey}:`).toString('base64')}`;
+    const response = await fetch('https://upload.imagekit.io/api/v1/files/upload', {
+      method: 'POST',
+      headers: { Authorization: authHeader },
+      body: form
+    });
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.url) {
+      throw new Error(data.message || 'ImageKit upload failed. Check IMAGEKIT_PRIVATE_KEY.');
+    }
+    return data.url;
+  }
+
+  fs.mkdirSync(uploadDir, { recursive: true });
+  fs.writeFileSync(path.join(uploadDir, fileName), file.buffer);
+  return `/uploads/${fileName}`;
+}
 
 // GET /api/billboards — OLX-style filtering, sorting, and dynamic facet counts
 router.get('/', async (req, res, next) => {
@@ -35,15 +119,17 @@ router.get('/', async (req, res, next) => {
       category = '',
       lighting = '',
       traffic = '',
+      ownerType = '',
+      permitStatus = '',
       minPrice = '',
       maxPrice = '',
       availableOnly = '',
       sort = 'newest'
     } = req.query;
 
-    const all = await db.listBillboards();
+    const rawAll = await db.listBillboards();
+    const all = await attachMetadata(rawAll);
 
-    // Build facets from full inventory (or city-scoped inventory for localities)
     const categoryCounts = {};
     const cityCounts = {};
     const localitySet = new Set();
@@ -56,10 +142,10 @@ router.get('/', async (req, res, next) => {
       }
     }
 
-    let filtered = all.filter((b) => {
+    const filtered = all.filter((b) => {
       if (q.trim()) {
         const needle = q.trim().toLowerCase();
-        const hay = `${b.title} ${b.city} ${b.locality} ${b.landmark} ${b.category} ${b.description}`.toLowerCase();
+        const hay = `${b.title} ${b.city} ${b.locality} ${b.landmark} ${b.category} ${b.owner_type} ${b.permit_status} ${b.description}`.toLowerCase();
         if (!hay.includes(needle)) return false;
       }
       if (city && city !== 'All India' && b.city.toLowerCase() !== city.toLowerCase()) return false;
@@ -67,6 +153,8 @@ router.get('/', async (req, res, next) => {
       if (category && category !== 'All' && b.category.toLowerCase() !== category.toLowerCase()) return false;
       if (lighting && lighting !== 'All' && b.lighting.toLowerCase() !== lighting.toLowerCase()) return false;
       if (traffic && traffic !== 'All' && b.traffic.toLowerCase() !== traffic.toLowerCase()) return false;
+      if (ownerType && ownerType !== 'All' && (b.owner_type || '').toLowerCase() !== ownerType.toLowerCase()) return false;
+      if (permitStatus && permitStatus !== 'All' && (b.permit_status || '').toLowerCase() !== permitStatus.toLowerCase()) return false;
       if (minPrice !== '' && b.monthly_price < Number(minPrice)) return false;
       if (maxPrice !== '' && b.monthly_price > Number(maxPrice)) return false;
       if (availableOnly === 'true' && !b.available) return false;
@@ -95,7 +183,8 @@ router.get('/', async (req, res, next) => {
 // GET /api/billboards/mine/list — Seller's own billboards
 router.get('/mine/list', requireAuth, async (req, res, next) => {
   try {
-    const all = await db.listBillboards();
+    const rawAll = await db.listBillboards();
+    const all = await attachMetadata(rawAll);
     const mine = all.filter((b) => b.seller_id === req.user.id);
     res.json({ billboards: mine });
   } catch (err) {
@@ -108,7 +197,8 @@ router.get('/:id', async (req, res, next) => {
   try {
     const board = await db.getBillboardById(req.params.id);
     if (!board) return res.status(404).json({ error: 'Billboard not found.' });
-    res.json({ billboard: board });
+    const [enriched] = await attachMetadata([board]);
+    res.json({ billboard: enriched });
   } catch (err) {
     next(err);
   }
@@ -121,15 +211,38 @@ router.post('/', requireAuth, upload.single('image'), async (req, res, next) => 
       title, category, city, locality, landmark,
       width_ft, height_ft, monthly_price, lighting,
       traffic, daily_impressions, min_months, printing_cost,
-      description, image_url
+      description, image_url, seller_phone,
+      owner_type = 'Media Agency',
+      permit_status = 'Self-Declared'
     } = req.body;
 
     if (!title || !category || !city || !locality || !width_ft || !height_ft || !monthly_price) {
       return res.status(400).json({ error: 'Please fill in all required billboard details.' });
     }
 
+    const safeOwnerType = ALLOWED_OWNER_TYPES.includes(owner_type)
+      ? owner_type
+      : 'Media Agency';
+    const safePermitStatus = ALLOWED_PERMIT_STATUSES.includes(permit_status)
+      ? permit_status
+      : 'Self-Declared';
+
     const seller = await db.findUserById(req.user.id);
-    const uploadedPath = req.file ? `/uploads/${req.file.filename}` : (image_url || '').trim();
+    const contactPhone = String(
+      seller_phone || (seller ? seller.phone : '') || req.user.phone || ''
+    ).trim();
+
+    const pool = getPool();
+    if (contactPhone.replace(/\D/g, '').length >= 10 && (!seller || !seller.phone) && pool) {
+      await pool.query(
+        `UPDATE users SET phone = $1 WHERE id = $2 AND COALESCE(phone, '') = ''`,
+        [contactPhone, req.user.id]
+      );
+    }
+
+    const uploadedPath = req.file
+      ? await saveUploadedImage(req.file)
+      : (image_url || '').trim();
 
     const created = await db.createBillboard({
       id: `bb-${uuidv4().slice(0, 8)}`,
@@ -149,15 +262,31 @@ router.post('/', requireAuth, upload.single('image'), async (req, res, next) => 
       printing_cost: Math.max(0, Number(printing_cost) || 0),
       available: true,
       featured: false,
-      verified: true,
+      verified: safePermitStatus === 'Verified Permit',
+      owner_type: safeOwnerType,
+      permit_status: safePermitStatus,
       description: (description || '').trim(),
       image_url: uploadedPath,
       seller_name: seller ? seller.name : req.user.name,
-      seller_phone: seller ? seller.phone : req.user.phone,
+      seller_phone: contactPhone,
       created_at: new Date().toISOString()
     });
 
-    res.status(201).json({ billboard: created });
+    await ensureBillboardColumns();
+    if (pool) {
+      await pool.query(
+        `UPDATE billboards SET owner_type = $1, permit_status = $2 WHERE id = $3`,
+        [safeOwnerType, safePermitStatus, created.id]
+      );
+    }
+
+    res.status(201).json({
+      billboard: {
+        ...created,
+        owner_type: safeOwnerType,
+        permit_status: safePermitStatus
+      }
+    });
   } catch (err) {
     next(err);
   }
@@ -172,6 +301,24 @@ router.patch('/:id', requireAuth, async (req, res, next) => {
       return res.status(403).json({ error: 'You can only edit your own billboard listings.' });
     }
     const updated = await db.updateBillboard(req.params.id, req.body);
+
+    const pool = getPool();
+    if (pool && (req.body.owner_type || req.body.permit_status)) {
+      await ensureBillboardColumns();
+      const nextOwner = ALLOWED_OWNER_TYPES.includes(req.body.owner_type)
+        ? req.body.owner_type
+        : board.owner_type || 'Media Agency';
+      const nextPermit = ALLOWED_PERMIT_STATUSES.includes(req.body.permit_status)
+        ? req.body.permit_status
+        : board.permit_status || 'Self-Declared';
+      await pool.query(
+        'UPDATE billboards SET owner_type = $1, permit_status = $2 WHERE id = $3',
+        [nextOwner, nextPermit, req.params.id]
+      );
+      updated.owner_type = nextOwner;
+      updated.permit_status = nextPermit;
+    }
+
     res.json({ billboard: updated });
   } catch (err) {
     next(err);

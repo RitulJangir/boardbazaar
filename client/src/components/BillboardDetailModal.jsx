@@ -1,12 +1,23 @@
 import React, { useState } from 'react';
-import { X, MapPin, Phone, Maximize2, Eye, Sun, ShieldCheck, Calendar } from 'lucide-react';
+import {
+  X, MapPin, MessageCircle, Maximize2, Eye, Sun,
+  ShieldCheck, Calendar, Building2, AlertTriangle
+} from 'lucide-react';
 import BillboardThumb from './BillboardThumb';
 import { api, formatINR } from '../api';
 
-export default function BillboardDetailModal({ board, user, onClose, onRequireAuth, onBooked }) {
-  const [showPhone, setShowPhone] = useState(false);
+export default function BillboardDetailModal({
+  board,
+  user,
+  onClose,
+  onRequireAuth,
+  onBooked,
+  onStartChat,
+  onUserUpdated
+}) {
   const [campaignName, setCampaignName] = useState('');
   const [companyName, setCompanyName] = useState(user?.company || '');
+  const [buyerPhone, setBuyerPhone] = useState(user?.phone || '');
   const [startDate, setStartDate] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() + 3);
@@ -17,6 +28,10 @@ export default function BillboardDetailModal({ board, user, onClose, onRequireAu
   const [notes, setNotes] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  const ownerType = board.owner_type || 'Media Agency';
+  const permitStatus = board.permit_status || 'Self-Declared';
+  const isVerifiedPermit = permitStatus === 'Verified Permit';
 
   const rentSubtotal = board.monthly_price * Number(months);
   const printingTotal = includePrinting && board.category !== 'Digital LED' ? (board.printing_cost || 0) : 0;
@@ -29,9 +44,21 @@ export default function BillboardDetailModal({ board, user, onClose, onRequireAu
       onRequireAuth();
       return;
     }
+
     setError('');
     setLoading(true);
     try {
+      if (!user.phone) {
+        const digits = String(buyerPhone || '').replace(/\D/g, '');
+        if (digits.length < 10) {
+          setError('Please enter a valid 10-digit mobile number to confirm booking.');
+          setLoading(false);
+          return;
+        }
+        const { user: updatedUser } = await api.updatePhone(buyerPhone.trim());
+        onUserUpdated?.(updatedUser);
+      }
+
       const { booking } = await api.createBooking({
         billboard_id: board.id,
         campaign_name: campaignName,
@@ -55,9 +82,24 @@ export default function BillboardDetailModal({ board, user, onClose, onRequireAu
       <div className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-2xl bg-white shadow-2xl">
         <div className="sticky top-0 z-10 flex items-center justify-between border-b bg-white px-6 py-4">
           <div>
-            <span className="rounded-full bg-brand-50 px-2.5 py-0.5 text-xs font-semibold text-brand-600">
-              {board.category}
-            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="rounded-full bg-brand-50 px-2.5 py-0.5 text-xs font-semibold text-brand-600">
+                {board.category}
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+                <Building2 className="h-3 w-3" /> {ownerType}
+              </span>
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                  isVerifiedPermit
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-amber-100 text-amber-800'
+                }`}
+              >
+                <ShieldCheck className="h-3 w-3" />
+                {permitStatus}
+              </span>
+            </div>
             <h2 className="mt-1 text-lg font-bold text-slate-900">{board.title}</h2>
           </div>
           <button onClick={onClose} className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100">
@@ -79,19 +121,19 @@ export default function BillboardDetailModal({ board, user, onClose, onRequireAu
             </div>
 
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="rounded-xl bg-slate-50 p-3 border">
+              <div className="rounded-xl border bg-slate-50 p-3">
                 <div className="flex items-center gap-1 text-xs text-slate-500"><Maximize2 className="h-3.5 w-3.5" /> Size</div>
                 <div className="mt-1 text-sm font-bold">{board.width_ft} × {board.height_ft} ft</div>
               </div>
-              <div className="rounded-xl bg-slate-50 p-3 border">
+              <div className="rounded-xl border bg-slate-50 p-3">
                 <div className="flex items-center gap-1 text-xs text-slate-500"><Sun className="h-3.5 w-3.5" /> Lighting</div>
                 <div className="mt-1 text-sm font-bold">{board.lighting}</div>
               </div>
-              <div className="rounded-xl bg-slate-50 p-3 border">
+              <div className="rounded-xl border bg-slate-50 p-3">
                 <div className="flex items-center gap-1 text-xs text-slate-500"><Eye className="h-3.5 w-3.5" /> Impressions</div>
                 <div className="mt-1 text-sm font-bold">{Math.round(board.daily_impressions / 1000)}k / day</div>
               </div>
-              <div className="rounded-xl bg-slate-50 p-3 border">
+              <div className="rounded-xl border bg-slate-50 p-3">
                 <div className="flex items-center gap-1 text-xs text-slate-500"><ShieldCheck className="h-3.5 w-3.5" /> Traffic</div>
                 <div className="mt-1 text-sm font-bold">{board.traffic}</div>
               </div>
@@ -100,23 +142,45 @@ export default function BillboardDetailModal({ board, user, onClose, onRequireAu
             <div>
               <h3 className="text-sm font-bold text-slate-900">About this Site</h3>
               <p className="mt-1 text-sm leading-relaxed text-slate-600">
-                {board.description || 'Prime outdoor advertising site with verified municipal permissions and unobstructed traffic sightlines.'}
+                {board.description || 'Prime outdoor advertising site with unobstructed traffic sightlines. Request municipal permit copy in chat before payment.'}
               </p>
             </div>
 
-            <div className="flex items-center justify-between rounded-xl border bg-slate-50 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-slate-50 p-4">
               <div>
-                <div className="text-xs text-slate-500">Media Owner / Seller</div>
+                <div className="text-xs text-slate-500">{ownerType}</div>
                 <div className="font-semibold text-slate-900">{board.seller_name}</div>
+                <div className="mt-0.5 text-[11px] text-slate-500">
+                  Permit status: <strong className={isVerifiedPermit ? 'text-emerald-700' : 'text-amber-700'}>{permitStatus}</strong>
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowPhone(!showPhone)}
-                className="flex items-center gap-2 rounded-lg border border-brand-900 px-3.5 py-2 text-xs font-semibold text-brand-900 hover:bg-brand-900 hover:text-white"
-              >
-                <Phone className="h-3.5 w-3.5" />
-                {showPhone ? board.seller_phone : 'Show Seller Phone'}
-              </button>
+              {user && user.id === board.seller_id ? (
+                <span className="rounded-lg bg-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700">
+                  Your Listing
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!user) {
+                      onRequireAuth();
+                      return;
+                    }
+                    onStartChat?.(board.id);
+                  }}
+                  className="flex items-center gap-2 rounded-lg bg-brand-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  Chat with Seller
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <span>
+                <strong>Safety tip:</strong> Verify municipal hoarding permit copy &amp; structural stability certificate in chat before transferring advance rent. Never pay unverified registration fees to third-party brokers.
+              </span>
             </div>
           </div>
 
@@ -133,7 +197,7 @@ export default function BillboardDetailModal({ board, user, onClose, onRequireAu
             </div>
 
             {error && (
-              <div className="mb-3 rounded-lg bg-red-50 p-2.5 text-xs text-red-700 border border-red-200">
+              <div className="mb-3 rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-700">
                 {error}
               </div>
             )}
@@ -159,6 +223,22 @@ export default function BillboardDetailModal({ board, user, onClose, onRequireAu
                   className="w-full rounded-lg border bg-white px-3 py-2 text-sm"
                 />
               </div>
+
+              {user && !user.phone && (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Your Mobile / WhatsApp Number *
+                  </label>
+                  <input
+                    required
+                    type="tel"
+                    value={buyerPhone}
+                    onChange={(e) => setBuyerPhone(e.target.value)}
+                    placeholder="+91 98765 43210"
+                    className="w-full rounded-lg border bg-white px-3 py-2 text-sm"
+                  />
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
@@ -193,7 +273,7 @@ export default function BillboardDetailModal({ board, user, onClose, onRequireAu
                       checked={includePrinting}
                       onChange={(e) => setIncludePrinting(e.target.checked)}
                     />
-                    Include Flex Printing & Mounting
+                    Include Flex Printing &amp; Mounting
                   </span>
                   <span className="font-semibold text-slate-900">{formatINR(board.printing_cost)}</span>
                 </label>
@@ -216,7 +296,7 @@ export default function BillboardDetailModal({ board, user, onClose, onRequireAu
                 </div>
                 {printingTotal > 0 && (
                   <div className="flex justify-between text-slate-600">
-                    <span>Printing & Mounting</span>
+                    <span>Printing &amp; Mounting</span>
                     <span>{formatINR(printingTotal)}</span>
                   </div>
                 )}

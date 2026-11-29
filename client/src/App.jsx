@@ -1,18 +1,25 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import {
   Search, MapPin, PlusCircle, Heart, SlidersHorizontal,
-  Building2, CalendarCheck, LogOut, User, Trash2, CheckCircle2, X
+  Building2, CalendarCheck, LogOut, User, Trash2, CheckCircle2,
+  X, MessageCircle, Home, Megaphone, HelpCircle, ShieldCheck, Shield
 } from 'lucide-react';
 import { api, formatINR, getToken, setToken } from './api';
 import BillboardThumb from './components/BillboardThumb';
 import AuthModal from './components/AuthModal';
 import PostBillboardModal from './components/PostBillboardModal';
 import BillboardDetailModal from './components/BillboardDetailModal';
+import ChatPanel from './components/ChatPanel';
+import RawPropertyPanel from './components/RawPropertyPanel';
+import BulkCampaignsPanel from './components/BulkCampaignsPanel';
+import TrustFaqPanel from './components/TrustFaqPanel';
+import PrivacyPolicyPage from './components/PrivacyPolicyPage';
 
 const CITIES = ['All India', 'Bengaluru', 'Mumbai', 'Delhi NCR', 'Hyderabad', 'Pune', 'Chennai', 'Kolkata', 'Ahmedabad'];
 const CATEGORIES = ['All', 'Hoarding', 'Digital LED', 'Unipole', 'Gantry', 'Bus Shelter', 'Mall Facade'];
 const LIGHTING_OPTS = ['All', 'Frontlit', 'Backlit', 'Digital LED', 'Non-lit'];
 const TRAFFIC_OPTS = ['All', 'Premium', 'High', 'Medium'];
+const OWNER_TYPE_OPTS = ['All', 'Media Agency', 'Individual Property Owner', 'Commercial Building', 'Housing Society'];
 const BUDGET_PRESETS = [
   { label: 'Under ₹50k', min: '', max: '50000' },
   { label: '₹50k – ₹1.5L', min: '50000', max: '150000' },
@@ -20,9 +27,18 @@ const BUDGET_PRESETS = [
   { label: '₹3L+', min: '300000', max: '' }
 ];
 
+function getInitialTabFromPath() {
+  const path = window.location.pathname.toLowerCase();
+  if (path === '/privacy' || path === '/privacy-policy') return 'privacy';
+  if (path === '/faq') return 'faq';
+  if (path === '/offer-property') return 'raw_property';
+  if (path === '/campaigns') return 'campaigns';
+  return 'browse';
+}
+
 export default function App() {
   const [user, setUser] = useState(null);
-  const [tab, setTab] = useState('browse'); // browse | saved | rentals | listings
+  const [tab, setTab] = useState(getInitialTabFromPath);
   const [billboards, setBillboards] = useState([]);
   const [facets, setFacets] = useState({ categories: {}, cities: {}, localities: [] });
   const [loading, setLoading] = useState(true);
@@ -41,6 +57,8 @@ export default function App() {
     category: 'All',
     lighting: 'All',
     traffic: 'All',
+    ownerType: 'All',
+    verifiedPermitOnly: false,
     minPrice: '',
     maxPrice: '',
     availableOnly: false,
@@ -51,12 +69,35 @@ export default function App() {
   const [showAuth, setShowAuth] = useState(false);
   const [showPost, setShowPost] = useState(false);
   const [selectedBoard, setSelectedBoard] = useState(null);
+  const [activeChatId, setActiveChatId] = useState(null);
   const [toast, setToast] = useState('');
 
-  const notify = (msg) => {
+  const notify = useCallback((msg) => {
     setToast(msg);
-    setTimeout(() => setToast(''), 3200);
-  };
+    setTimeout(() => setToast(''), 3400);
+  }, []);
+
+  const navigateTab = useCallback((nextTab) => {
+    setTab(nextTab);
+    const pathMap = {
+      privacy: '/privacy',
+      faq: '/faq',
+      raw_property: '/offer-property',
+      campaigns: '/campaigns'
+    };
+    const targetPath = pathMap[nextTab] || '/';
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({}, '', targetPath);
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  // Support browser back/forward navigation for /privacy, /faq, etc.
+  useEffect(() => {
+    const onPopState = () => setTab(getInitialTabFromPath());
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   // Restore user session on load
   useEffect(() => {
@@ -77,6 +118,8 @@ export default function App() {
         category: filters.category === 'All' ? '' : filters.category,
         lighting: filters.lighting === 'All' ? '' : filters.lighting,
         traffic: filters.traffic === 'All' ? '' : filters.traffic,
+        ownerType: filters.ownerType === 'All' ? '' : filters.ownerType,
+        permitStatus: filters.verifiedPermitOnly ? 'Verified Permit' : '',
         availableOnly: filters.availableOnly ? 'true' : ''
       });
       setBillboards(data.billboards);
@@ -86,7 +129,7 @@ export default function App() {
     } finally {
       setLoading(false);
     }
-  }, [filters]);
+  }, [filters, notify]);
 
   useEffect(() => {
     const timer = setTimeout(fetchBillboards, 180);
@@ -178,6 +221,21 @@ export default function App() {
     }
   };
 
+  const handleStartChat = async (boardId) => {
+    if (!user) {
+      setShowAuth(true);
+      return;
+    }
+    try {
+      const { conversation } = await api.startChat(boardId);
+      setSelectedBoard(null);
+      setActiveChatId(conversation.id);
+      navigateTab('chats');
+    } catch (err) {
+      notify(err.message);
+    }
+  };
+
   const resetFilters = () => {
     setFilters({
       q: '',
@@ -186,6 +244,8 @@ export default function App() {
       category: 'All',
       lighting: 'All',
       traffic: 'All',
+      ownerType: 'All',
+      verifiedPermitOnly: false,
       minPrice: '',
       maxPrice: '',
       availableOnly: false,
@@ -199,6 +259,8 @@ export default function App() {
     filters.category !== 'All',
     filters.lighting !== 'All',
     filters.traffic !== 'All',
+    filters.ownerType !== 'All',
+    filters.verifiedPermitOnly,
     filters.minPrice !== '',
     filters.maxPrice !== '',
     filters.availableOnly
@@ -255,6 +317,20 @@ export default function App() {
         </select>
       </div>
 
+      {/* Owner Type */}
+      <div>
+        <div className="mb-2 text-xs font-bold uppercase text-slate-500">Owner Type</div>
+        <select
+          value={filters.ownerType}
+          onChange={(e) => setFilters({ ...filters, ownerType: e.target.value })}
+          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm"
+        >
+          {OWNER_TYPE_OPTS.map((o) => (
+            <option key={o} value={o}>{o === 'All' ? 'All Owner Types' : o}</option>
+          ))}
+        </select>
+      </div>
+
       {/* Budget */}
       <div>
         <div className="mb-2 text-xs font-bold uppercase text-slate-500">Monthly Rent (₹)</div>
@@ -295,7 +371,7 @@ export default function App() {
             <button
               key={l}
               onClick={() => setFilters({ ...filters, lighting: l })}
-              className={`rounded-lg px-2.5 py-1 text-xs font-medium border ${
+              className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
                 filters.lighting === l
                   ? 'border-brand-900 bg-brand-900 text-white'
                   : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
@@ -315,7 +391,7 @@ export default function App() {
             <button
               key={t}
               onClick={() => setFilters({ ...filters, traffic: t })}
-              className={`rounded-lg px-2.5 py-1 text-xs font-medium border ${
+              className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
                 filters.traffic === t
                   ? 'border-brand-900 bg-brand-900 text-white'
                   : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
@@ -327,25 +403,36 @@ export default function App() {
         </div>
       </div>
 
-      {/* Availability */}
-      <label className="flex cursor-pointer items-center gap-2 rounded-lg border bg-white p-2.5 text-sm font-medium text-slate-700">
-        <input
-          type="checkbox"
-          checked={filters.availableOnly}
-          onChange={(e) => setFilters({ ...filters, availableOnly: e.target.checked })}
-        />
-        Available immediately only
-      </label>
+      {/* Checkboxes */}
+      <div className="space-y-2">
+        <label className="flex cursor-pointer items-center gap-2 rounded-lg border bg-emerald-50/60 border-emerald-200 p-2.5 text-xs font-semibold text-emerald-900">
+          <input
+            type="checkbox"
+            checked={filters.verifiedPermitOnly}
+            onChange={(e) => setFilters({ ...filters, verifiedPermitOnly: e.target.checked })}
+          />
+          Verified Municipal Permit only
+        </label>
+
+        <label className="flex cursor-pointer items-center gap-2 rounded-lg border bg-white p-2.5 text-xs font-semibold text-slate-700">
+          <input
+            type="checkbox"
+            checked={filters.availableOnly}
+            onChange={(e) => setFilters({ ...filters, availableOnly: e.target.checked })}
+          />
+          Available immediately only
+        </label>
+      </div>
     </div>
   );
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="flex min-h-screen flex-col bg-slate-50">
       {/* OLX-Style Top Header */}
       <header className="sticky top-0 z-30 border-b bg-white shadow-sm">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-3 px-4 py-3">
           <button
-            onClick={() => setTab('browse')}
+            onClick={() => navigateTab('browse')}
             className="flex items-center gap-2 text-xl font-black tracking-tight text-brand-900"
           >
             <span className="rounded-lg bg-brand-900 px-2 py-0.5 text-white">BB</span>
@@ -359,7 +446,7 @@ export default function App() {
               value={filters.city}
               onChange={(e) => {
                 setFilters({ ...filters, city: e.target.value, locality: 'All' });
-                setTab('browse');
+                navigateTab('browse');
               }}
               className="bg-transparent text-sm font-semibold text-slate-800 focus:outline-none"
             >
@@ -373,7 +460,7 @@ export default function App() {
               value={filters.q}
               onChange={(e) => {
                 setFilters({ ...filters, q: e.target.value });
-                setTab('browse');
+                if (tab !== 'browse') navigateTab('browse');
               }}
               placeholder="Search hoardings, LED screens, Marathahalli, BKC, NH-48..."
               className="w-full py-1.5 text-sm focus:outline-none"
@@ -394,7 +481,8 @@ export default function App() {
                   onClick={() => {
                     setToken('');
                     setUser(null);
-                    setTab('browse');
+                    setActiveChatId(null);
+                    navigateTab('browse');
                     notify('Logged out');
                   }}
                   title="Log out"
@@ -426,24 +514,28 @@ export default function App() {
         <div className="border-t bg-slate-50">
           <div className="mx-auto flex max-w-7xl items-center gap-2 overflow-x-auto px-4 py-2 text-sm">
             {[
-              { id: 'browse', label: 'Browse All', icon: Building2 },
-              { id: 'saved', label: `Saved (${favoriteIds.size})`, icon: Heart },
-              { id: 'rentals', label: `My Rentals (${buyerBookings.length})`, icon: CalendarCheck },
-              { id: 'listings', label: `Seller Hub (${myBoards.length})`, icon: PlusCircle }
-            ].map(({ id, label, icon: Icon }) => (
+              { id: 'browse', label: 'Browse All', icon: Building2, publicTab: true },
+              { id: 'campaigns', label: 'Bulk Campaigns (EoI)', icon: Megaphone, publicTab: true },
+              { id: 'raw_property', label: 'Offer Rooftop / Plot', icon: Home, publicTab: true },
+              { id: 'chats', label: 'Chats', icon: MessageCircle, publicTab: false },
+              { id: 'saved', label: `Saved (${favoriteIds.size})`, icon: Heart, publicTab: false },
+              { id: 'rentals', label: `My Rentals (${buyerBookings.length})`, icon: CalendarCheck, publicTab: false },
+              { id: 'listings', label: `Seller Hub (${myBoards.length})`, icon: PlusCircle, publicTab: false },
+              { id: 'faq', label: 'Trust & FAQ', icon: HelpCircle, publicTab: true }
+            ].map(({ id, label, icon: Icon, publicTab }) => (
               <button
                 key={id}
                 onClick={() => {
-                  if (id !== 'browse' && !user) {
+                  if (!publicTab && !user) {
                     setShowAuth(true);
                     return;
                   }
-                  setTab(id);
+                  navigateTab(id);
                 }}
                 className={`flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 font-semibold transition ${
                   tab === id
                     ? 'bg-brand-900 text-white'
-                    : 'bg-white text-slate-700 border hover:bg-slate-100'
+                    : 'border bg-white text-slate-700 hover:bg-slate-100'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -455,11 +547,11 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto max-w-7xl px-4 py-6">
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6">
         {tab === 'browse' && (
           <div className="flex gap-6">
             {/* Desktop OLX Filter Sidebar */}
-            <aside className="hidden w-64 shrink-0 rounded-2xl border bg-white p-4 shadow-sm lg:block self-start sticky top-36">
+            <aside className="sticky top-36 hidden w-64 shrink-0 self-start rounded-2xl border bg-white p-4 shadow-sm lg:block">
               {FilterPanel}
             </aside>
 
@@ -485,7 +577,7 @@ export default function App() {
                   onChange={(e) => setFilters({ ...filters, sort: e.target.value })}
                   className="rounded-lg border bg-white px-3 py-1.5 text-sm font-medium text-slate-700"
                 >
-                  <option value="newest">Sort: Featured & Newest</option>
+                  <option value="newest">Sort: Featured &amp; Newest</option>
                   <option value="price_asc">Price: Low to High</option>
                   <option value="price_desc">Price: High to Low</option>
                   <option value="size_desc">Size: Largest First</option>
@@ -501,76 +593,145 @@ export default function App() {
               ) : billboards.length === 0 ? (
                 <div className="rounded-2xl border bg-white p-12 text-center">
                   <p className="text-lg font-bold text-slate-800">No billboards match your filters</p>
-                  <p className="mt-1 text-sm text-slate-500">Try clearing a filter or searching another city.</p>
-                  <button onClick={resetFilters} className="mt-4 rounded-lg bg-brand-900 px-4 py-2 text-sm font-semibold text-white">
-                    Reset Filters
-                  </button>
+                  <p className="mt-1 text-sm text-slate-500">Try clearing a filter or posting a Bulk Campaign Request.</p>
+                  <div className="mt-4 flex flex-wrap justify-center gap-2">
+                    <button onClick={resetFilters} className="rounded-lg bg-brand-900 px-4 py-2 text-sm font-semibold text-white">
+                      Reset Filters
+                    </button>
+                    <button
+                      onClick={() => navigateTab('campaigns')}
+                      className="rounded-lg border border-brand-900 px-4 py-2 text-sm font-semibold text-brand-900"
+                    >
+                      Post Campaign Requirement
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                  {billboards.map((board) => (
-                    <article
-                      key={board.id}
-                      onClick={() => setSelectedBoard(board)}
-                      className="group cursor-pointer overflow-hidden rounded-2xl border bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
-                    >
-                      <div className="relative">
-                        <BillboardThumb board={board} className="h-44 w-full" />
-                        <button
-                          onClick={(e) => handleToggleFavorite(e, board.id)}
-                          className="absolute right-3 top-3 rounded-full bg-white/90 p-2 shadow hover:bg-white"
-                        >
-                          <Heart
-                            className={`h-4 w-4 ${
-                              favoriteIds.has(board.id) ? 'fill-rose-500 text-rose-500' : 'text-slate-700'
-                            }`}
-                          />
-                        </button>
-                        <div className="absolute left-3 top-3 flex gap-1.5">
-                          {board.featured && (
-                            <span className="rounded bg-amber-400 px-2 py-0.5 text-[11px] font-bold text-slate-900">
-                              FEATURED
+                  {billboards.map((board) => {
+                    const permitVerified = board.permit_status === 'Verified Permit';
+                    return (
+                      <article
+                        key={board.id}
+                        onClick={() => setSelectedBoard(board)}
+                        className="group cursor-pointer overflow-hidden rounded-2xl border bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
+                      >
+                        <div className="relative">
+                          <BillboardThumb board={board} className="h-44 w-full" />
+                          <button
+                            onClick={(e) => handleToggleFavorite(e, board.id)}
+                            className="absolute right-3 top-3 rounded-full bg-white/90 p-2 shadow hover:bg-white"
+                          >
+                            <Heart
+                              className={`h-4 w-4 ${
+                                favoriteIds.has(board.id) ? 'fill-rose-500 text-rose-500' : 'text-slate-700'
+                              }`}
+                            />
+                          </button>
+                          <div className="absolute left-3 top-3 flex flex-wrap gap-1.5">
+                            {board.featured && (
+                              <span className="rounded bg-amber-400 px-2 py-0.5 text-[11px] font-bold text-slate-900">
+                                FEATURED
+                              </span>
+                            )}
+                            <span className={`rounded px-2 py-0.5 text-[11px] font-bold ${board.available ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'}`}>
+                              {board.available ? 'AVAILABLE' : 'BOOKED'}
                             </span>
-                          )}
-                          <span className={`rounded px-2 py-0.5 text-[11px] font-bold ${board.available ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'}`}>
-                            {board.available ? 'AVAILABLE' : 'BOOKED'}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="p-4">
-                        <div className="flex items-baseline justify-between">
-                          <div className="text-lg font-extrabold text-brand-900">
-                            {formatINR(board.monthly_price)}
-                            <span className="text-xs font-normal text-slate-500">/mo</span>
                           </div>
-                          <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
-                            {board.width_ft}×{board.height_ft} ft
-                          </span>
                         </div>
 
-                        <h3 className="mt-1.5 line-clamp-1 font-bold text-slate-900 group-hover:text-brand-600">
-                          {board.title}
-                        </h3>
+                        <div className="p-4">
+                          <div className="flex items-baseline justify-between">
+                            <div className="text-lg font-extrabold text-brand-900">
+                              {formatINR(board.monthly_price)}
+                              <span className="text-xs font-normal text-slate-500">/mo</span>
+                            </div>
+                            <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
+                              {board.width_ft}×{board.height_ft} ft
+                            </span>
+                          </div>
 
-                        <div className="mt-1 flex items-center gap-1 text-xs text-slate-500">
-                          <MapPin className="h-3.5 w-3.5 shrink-0" />
-                          <span className="truncate">{board.locality}, {board.city}</span>
-                        </div>
+                          <h3 className="mt-1.5 line-clamp-1 font-bold text-slate-900 group-hover:text-brand-600">
+                            {board.title}
+                          </h3>
 
-                        <div className="mt-3 flex items-center justify-between border-t pt-2.5 text-xs text-slate-500">
-                          <span>{board.category} • {board.lighting}</span>
-                          <span className="font-semibold text-slate-700">
-                            {Math.round(board.daily_impressions / 1000)}k/day
-                          </span>
+                          <div className="mt-1 flex items-center gap-1 text-xs text-slate-500">
+                            <MapPin className="h-3.5 w-3.5 shrink-0" />
+                            <span className="truncate">{board.locality}, {board.city}</span>
+                          </div>
+
+                          {/* Verification & Ownership Badges */}
+                          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                permitVerified
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              <ShieldCheck className="h-3 w-3" />
+                              {board.permit_status || 'Self-Declared'}
+                            </span>
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                              {board.owner_type || 'Media Agency'}
+                            </span>
+                          </div>
+
+                          <div className="mt-3 flex items-center justify-between border-t pt-2.5 text-xs text-slate-500">
+                            <span>{board.category} • {board.lighting}</span>
+                            <span className="font-semibold text-slate-700">
+                              {Math.round(board.daily_impressions / 1000)}k/day
+                            </span>
+                          </div>
                         </div>
-                      </div>
-                    </article>
-                  ))}
+                      </article>
+                    );
+                  })}
                 </div>
               )}
             </section>
           </div>
+        )}
+
+        {/* BULK CAMPAIGN REQUESTS (OPEN EoI) TAB */}
+        {tab === 'campaigns' && (
+          <BulkCampaignsPanel
+            user={user}
+            myBoards={myBoards}
+            onRequireAuth={() => setShowAuth(true)}
+            onStartChat={handleStartChat}
+            onUserUpdated={setUser}
+            onNotify={notify}
+          />
+        )}
+
+        {/* OFFER ROOFTOP / WALL / PLOT TAB */}
+        {tab === 'raw_property' && (
+          <RawPropertyPanel
+            user={user}
+            onRequireAuth={() => setShowAuth(true)}
+            onUserUpdated={setUser}
+            onNotify={notify}
+          />
+        )}
+
+        {/* CHATS TAB */}
+        {tab === 'chats' && user && (
+          <ChatPanel
+            user={user}
+            initialConversationId={activeChatId}
+            onNotify={notify}
+          />
+        )}
+
+        {/* TRUST & FAQ TAB */}
+        {tab === 'faq' && (
+          <TrustFaqPanel onOpenPrivacy={() => navigateTab('privacy')} />
+        )}
+
+        {/* PUBLIC /privacy PAGE */}
+        {tab === 'privacy' && (
+          <PrivacyPolicyPage onBack={() => navigateTab('browse')} />
         )}
 
         {/* SAVED TAB */}
@@ -650,14 +811,22 @@ export default function App() {
         {tab === 'listings' && (
           <div className="space-y-8">
             <div>
-              <div className="mb-4 flex items-center justify-between">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-xl font-bold text-brand-900">My Listed Billboards</h2>
-                <button
-                  onClick={() => setShowPost(true)}
-                  className="rounded-lg bg-brand-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
-                >
-                  + Add New Billboard
-                </button>
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => navigateTab('raw_property')}
+                    className="rounded-lg border border-brand-900 px-3.5 py-2 text-xs font-semibold text-brand-900 hover:bg-brand-50"
+                  >
+                    + Offer Rooftop / Plot
+                  </button>
+                  <button
+                    onClick={() => setShowPost(true)}
+                    className="rounded-lg bg-brand-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                  >
+                    + Add New Billboard
+                  </button>
+                </div>
               </div>
               {myBoards.length === 0 ? (
                 <div className="rounded-2xl border bg-white p-10 text-center text-sm text-slate-500">
@@ -677,6 +846,18 @@ export default function App() {
                         <p className="mt-1 text-xs text-slate-500">
                           {board.locality}, {board.city} • {board.width_ft}×{board.height_ft} ft • {formatINR(board.monthly_price)}/mo
                         </p>
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                            {board.owner_type || 'Media Agency'}
+                          </span>
+                          <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            board.permit_status === 'Verified Permit'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}>
+                            {board.permit_status || 'Self-Declared'}
+                          </span>
+                        </div>
                       </div>
                       <div className="mt-4 flex items-center gap-2 border-t pt-3">
                         <button
@@ -734,6 +915,33 @@ export default function App() {
         )}
       </main>
 
+      {/* Footer with Direct /privacy, FAQ, and Anti-Fraud Links */}
+      <footer className="mt-12 border-t bg-white">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-6 text-xs text-slate-500">
+          <div>
+            <span className="font-bold text-brand-900">BoardBazaar</span> — India&apos;s OOH Billboard &amp; Hoarding Marketplace.
+            <span className="ml-2 text-amber-700">Never pay registration fees to unverified brokers.</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-4 font-semibold text-slate-700">
+            <button onClick={() => navigateTab('raw_property')} className="hover:text-brand-600">
+              Offer Rooftop / Plot
+            </button>
+            <button onClick={() => navigateTab('campaigns')} className="hover:text-brand-600">
+              Bulk Campaigns (EoI)
+            </button>
+            <button onClick={() => navigateTab('faq')} className="hover:text-brand-600">
+              Trust &amp; Compliance FAQ
+            </button>
+            <button
+              onClick={() => navigateTab('privacy')}
+              className="inline-flex items-center gap-1 text-brand-700 hover:underline"
+            >
+              <Shield className="h-3.5 w-3.5" /> Privacy Policy
+            </button>
+          </div>
+        </div>
+      </footer>
+
       {/* Mobile Filter Drawer */}
       {mobileFiltersOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
@@ -763,6 +971,8 @@ export default function App() {
 
       {showPost && (
         <PostBillboardModal
+          user={user}
+          onUserUpdated={setUser}
           onClose={() => setShowPost(false)}
           onCreated={() => {
             fetchBillboards();
@@ -776,6 +986,7 @@ export default function App() {
         <BillboardDetailModal
           board={selectedBoard}
           user={user}
+          onUserUpdated={setUser}
           onClose={() => setSelectedBoard(null)}
           onRequireAuth={() => {
             setSelectedBoard(null);
@@ -783,9 +994,10 @@ export default function App() {
           }}
           onBooked={() => {
             refreshUserData();
-            setTab('rentals');
+            navigateTab('rentals');
             notify('Campaign booking confirmed!');
           }}
+          onStartChat={handleStartChat}
         />
       )}
 

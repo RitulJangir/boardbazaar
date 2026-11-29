@@ -36,7 +36,11 @@ export const api = {
   // Auth
   register: (payload) => request('/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
   login: (payload) => request('/auth/login', { method: 'POST', body: JSON.stringify(payload) }),
+  googleLogin: (credential) =>
+    request('/auth/google', { method: 'POST', body: JSON.stringify({ credential }) }),
   me: () => request('/auth/me'),
+  updatePhone: (phone) =>
+    request('/auth/phone', { method: 'PATCH', body: JSON.stringify({ phone }) }),
 
   // Billboards
   getBillboards: (params = {}) => {
@@ -61,7 +65,49 @@ export const api = {
 
   // Favorites
   getFavorites: () => request('/favorites'),
-  toggleFavorite: (billboardId) => request(`/favorites/${billboardId}`, { method: 'POST' })
+  toggleFavorite: (billboardId) => request(`/favorites/${billboardId}`, { method: 'POST' }),
+
+  // OLX-style Chat & Seller WhatsApp Access
+  startChat: (billboard_id) =>
+    request('/chat/start', { method: 'POST', body: JSON.stringify({ billboard_id }) }),
+  getChats: () => request('/chat'),
+  getChatMessages: (id) => request(`/chat/${id}/messages`),
+  sendChatMessage: (id, body) =>
+    request(`/chat/${id}/messages`, { method: 'POST', body: JSON.stringify({ body }) }),
+  setWhatsAppAccess: (id, approved, whatsapp_number = '') =>
+    request(`/chat/${id}/whatsapp-access`, {
+      method: 'PATCH',
+      body: JSON.stringify({ approved, whatsapp_number })
+    }),
+
+  // Raw Space Supply (Offer Your Rooftop / Wall / Plot)
+  createProperty: (payload) =>
+    request('/properties', { method: 'POST', body: JSON.stringify(payload) }),
+  getMyProperties: () => request('/properties/mine'),
+  trackProperty: (code) => request(`/properties/track/${encodeURIComponent(code)}`),
+  updatePropertyStatus: (id, status, status_note = '') =>
+    request(`/properties/${id}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status, status_note })
+    }),
+  deleteProperty: (id) => request(`/properties/${id}`, { method: 'DELETE' }),
+
+  // Bulk Campaign Requests (Open EoI)
+  getCampaigns: (params = {}) => {
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== '' && v !== null && v !== undefined) qs.set(k, String(v));
+    });
+    return request(`/campaigns?${qs.toString()}`);
+  },
+  getMyCampaigns: () => request('/campaigns/mine'),
+  createCampaign: (payload) =>
+    request('/campaigns', { method: 'POST', body: JSON.stringify(payload) }),
+  pitchCampaign: (id, payload) =>
+    request(`/campaigns/${id}/pitch`, { method: 'POST', body: JSON.stringify(payload) }),
+  updateCampaignStatus: (id, status) =>
+    request(`/campaigns/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+  deleteCampaign: (id) => request(`/campaigns/${id}`, { method: 'DELETE' })
 };
 
 export function formatINR(amount) {
