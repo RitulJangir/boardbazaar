@@ -351,4 +351,4 @@ const db = {
   }
 };
 
-module.exports = { initDb, db };
+module.exports = { initDb, db, getPool: () => pool };

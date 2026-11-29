@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
+import { GoogleLogin } from '@react-oauth/google';
 import { api, setToken } from '../api';
+
+const HAS_GOOGLE_AUTH = Boolean(import.meta.env.VITE_GOOGLE_CLIENT_ID);
 
 export default function AuthModal({ onClose, onAuthSuccess }) {
   const [mode, setMode] = useState('login');
@@ -27,16 +30,16 @@ export default function AuthModal({ onClose, onAuthSuccess }) {
     }
   };
 
-  const loginDemo = async () => {
+  const handleGoogleSuccess = async ({ credential }) => {
     setError('');
     setLoading(true);
     try {
-      const res = await api.login({ email: 'demo@boardbazaar.in', password: 'Demo@123' });
+      const res = await api.googleLogin(credential);
       setToken(res.token);
       onAuthSuccess(res.user);
       onClose();
     } catch (err) {
-      setError(err.message);
+      setError(err.message || 'Google sign-in failed.');
     } finally {
       setLoading(false);
     }
@@ -55,13 +58,29 @@ export default function AuthModal({ onClose, onAuthSuccess }) {
         </div>
 
         <p className="mb-4 text-sm text-slate-600">
-          One account lets you both <strong>list billboards as a seller</strong> and <strong>book campaigns as a buyer</strong>.
+          One account lets you both <strong>list billboards as a seller</strong> and <strong>book or chat as a buyer</strong>.
         </p>
 
         {error && (
-          <div className="mb-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 border border-red-200">
+          <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
             {error}
           </div>
+        )}
+
+        {HAS_GOOGLE_AUTH && (
+          <>
+            <div className="flex justify-center">
+              <GoogleLogin
+                onSuccess={handleGoogleSuccess}
+                onError={() => setError('Google sign-in was cancelled or failed.')}
+                width="360"
+                text={mode === 'login' ? 'continue_with' : 'signup_with'}
+              />
+            </div>
+            <div className="my-4 flex items-center gap-3 text-xs text-slate-400">
+              <div className="h-px flex-1 bg-slate-200" /> OR WITH EMAIL <div className="h-px flex-1 bg-slate-200" />
+            </div>
+          </>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-3">
@@ -79,7 +98,7 @@ export default function AuthModal({ onClose, onAuthSuccess }) {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Phone *</label>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Mobile Number *</label>
                   <input
                     required
                     value={form.phone}
@@ -135,21 +154,8 @@ export default function AuthModal({ onClose, onAuthSuccess }) {
           </button>
         </form>
 
-        <div className="my-4 flex items-center gap-3 text-xs text-slate-400">
-          <div className="h-px flex-1 bg-slate-200" /> OR <div className="h-px flex-1 bg-slate-200" />
-        </div>
-
-        <button
-          type="button"
-          onClick={loginDemo}
-          disabled={loading}
-          className="w-full rounded-lg border border-brand-500 bg-brand-50 py-2 text-sm font-semibold text-brand-600 hover:bg-blue-100"
-        >
-          Instant Demo Login (demo@boardbazaar.in)
-        </button>
-
         <p className="mt-4 text-center text-sm text-slate-600">
-          {mode === 'login' ? "New to BoardBazaar? " : "Already have an account? "}
+          {mode === 'login' ? 'New to BoardBazaar? ' : 'Already have an account? '}
           <button
             type="button"
             onClick={() => {
