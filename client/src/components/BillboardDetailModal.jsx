@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import {
   X, MapPin, MessageCircle, Maximize2, Eye, Sun,
-  ShieldCheck, Calendar, Building2, AlertTriangle
+  ShieldCheck, Calendar, Building2, AlertTriangle, ExternalLink
 } from 'lucide-react';
 import BillboardThumb from './BillboardThumb';
+import { BillboardMap, getGoogleMapsUrl } from './BillboardMap';
 import { api, formatINR } from '../api';
 
 export default function BillboardDetailModal({
@@ -80,7 +81,7 @@ export default function BillboardDetailModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
       <div className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-2xl bg-white shadow-2xl">
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b bg-white px-6 py-4">
+        <div className="sticky top-0 z-20 flex items-center justify-between border-b bg-white px-6 py-4">
           <div>
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="rounded-full bg-brand-50 px-2.5 py-0.5 text-xs font-semibold text-brand-600">
@@ -91,9 +92,7 @@ export default function BillboardDetailModal({
               </span>
               <span
                 className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                  isVerifiedPermit
-                    ? 'bg-emerald-100 text-emerald-800'
-                    : 'bg-amber-100 text-amber-800'
+                  isVerifiedPermit ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
                 }`}
               >
                 <ShieldCheck className="h-3 w-3" />
@@ -114,10 +113,20 @@ export default function BillboardDetailModal({
               <BillboardThumb board={board} className="h-64 w-full" />
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
-              <MapPin className="h-4 w-4 text-brand-600" />
-              <span className="font-medium text-slate-900">{board.locality}, {board.city}</span>
-              {board.landmark && <span>• {board.landmark}</span>}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600">
+              <div className="flex items-center gap-1.5">
+                <MapPin className="h-4 w-4 text-brand-600" />
+                <span className="font-medium text-slate-900">{board.locality}, {board.city}</span>
+                {board.landmark && <span>• {board.landmark}</span>}
+              </div>
+              <a
+                href={getGoogleMapsUrl(board)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 rounded-lg border bg-white px-2.5 py-1 text-xs font-semibold text-brand-700 hover:bg-slate-50"
+              >
+                Open in Google Maps <ExternalLink className="h-3.5 w-3.5" />
+              </a>
             </div>
 
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -137,6 +146,19 @@ export default function BillboardDetailModal({
                 <div className="flex items-center gap-1 text-xs text-slate-500"><ShieldCheck className="h-3.5 w-3.5" /> Traffic</div>
                 <div className="mt-1 text-sm font-bold">{board.traffic}</div>
               </div>
+            </div>
+
+            {/* Interactive Location Map */}
+            <div>
+              <h3 className="mb-1.5 text-sm font-bold text-slate-900">Site Location Map</h3>
+              <BillboardMap
+                mode="view"
+                city={board.city}
+                latitude={board.latitude}
+                longitude={board.longitude}
+                label={`${board.title} (${board.locality})`}
+                heightClass="h-52"
+              />
             </div>
 
             <div>

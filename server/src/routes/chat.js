@@ -2,6 +2,7 @@ const express = require('express');
 const { v4: uuidv4 } = require('uuid');
 const { getPool } = require('../db');
 const { requireAuth } = require('../middleware/auth');
+const { notifyNewChatMessage } = require('../utils/mailer');
 
 const router = express.Router();
 
@@ -40,7 +41,7 @@ const CONVERSATION_SELECT = `
   JOIN users u_seller ON u_seller.id = c.seller_id
 `;
 
-// POST /api/chat/start — Buyer starts or resumes an OLX-style chat on a billboard
+// POST /api/chat/start
 router.post('/start', requireAuth, async (req, res, next) => {
   try {
     const pool = requirePool(res);
@@ -83,7 +84,7 @@ router.post('/start', requireAuth, async (req, res, next) => {
   }
 });
 
-// GET /api/chat — List all chats for the logged-in buyer or seller
+// GET /api/chat
 router.get('/', requireAuth, async (req, res, next) => {
   try {
     const pool = requirePool(res);
@@ -101,7 +102,7 @@ router.get('/', requireAuth, async (req, res, next) => {
   }
 });
 
-// GET /api/chat/:id/messages — Fetch conversation details + messages
+// GET /api/chat/:id/messages
 router.get('/:id/messages', requireAuth, async (req, res, next) => {
   try {
     const pool = requirePool(res);
@@ -124,7 +125,7 @@ router.get('/:id/messages', requireAuth, async (req, res, next) => {
   }
 });
 
-// POST /api/chat/:id/messages — Send a chat message
+// POST /api/chat/:id/messages
 router.post('/:id/messages', requireAuth, async (req, res, next) => {
   try {
     const pool = requirePool(res);
@@ -134,11 +135,19 @@ router.post('/:id/messages', requireAuth, async (req, res, next) => {
     if (!body) return res.status(400).json({ error: 'Message cannot be empty.' });
     if (body.length > 1500) return res.status(400).json({ error: 'Message is too long.' });
 
-    const { rows: conv } = await pool.query(
-      'SELECT id FROM conversations WHERE id = $1 AND (buyer_id = $2 OR seller_id = $2)',
+    const { rows: convRows } = await pool.query(
+      `SELECT c.id, c.buyer_id, c.seller_id, b.title AS billboard_title,
+              u_buyer.email AS buyer_email, u_buyer.name AS buyer_name,
+              u_seller.email AS seller_email, u_seller.name AS seller_name
+       FROM conversations c
+       JOIN billboards b ON b.id = c.billboard_id
+       JOIN users u_buyer ON u_buyer.id = c.buyer_id
+       JOIN users u_seller ON u_seller.id = c.seller_id
+       WHERE c.id = $1 AND (c.buyer_id = $2 OR c.seller_id = $2)`,
       [req.params.id, req.user.id]
     );
-    if (!conv[0]) return res.status(403).json({ error: 'Access denied.' });
+    const conv = convRows[0];
+    if (!conv) return res.status(403).json({ error: 'Access denied.' });
 
     const { rows } = await pool.query(
       `INSERT INTO messages (id, conversation_id, sender_id, body)
@@ -146,13 +155,25 @@ router.post('/:id/messages', requireAuth, async (req, res, next) => {
       [`msg-${uuidv4().slice(0, 8)}`, req.params.id, req.user.id, body]
     );
     await pool.query('UPDATE conversations SET updated_at = NOW() WHERE id = $1', [req.params.id]);
+
+    // Fire-and-forget email notification to the other party
+    const isBuyerSender = req.user.id === conv.buyer_id;
+    const recipientEmail = isBuyerSender ? conv.seller_email : conv.buyer_email;
+    const senderName = isBuyerSender ? conv.buyer_name : conv.seller_name;
+    notifyNewChatMessage({
+      recipientEmail,
+      senderName,
+      billboardTitle: conv.billboard_title,
+      messageBody: body
+    }).catch(() => {});
+
     res.status(201).json({ message: rows[0] });
   } catch (err) {
     next(err);
   }
 });
 
-// PATCH /api/chat/:id/whatsapp-access — Seller grants or revokes WhatsApp access
+// PATCH /api/chat/:id/whatsapp-access
 router.patch('/:id/whatsapp-access', requireAuth, async (req, res, next) => {
   try {
     const pool = requirePool(res);
@@ -187,7 +208,6 @@ router.patch('/:id/whatsapp-access', requireAuth, async (req, res, next) => {
       [approved, finalNumber, req.params.id]
     );
 
-    // Save the seller's WhatsApp number to their profile if it is currently empty
     if (approved && finalNumber) {
       await pool.query(
         `UPDATE users SET phone = $1 WHERE id = $2 AND COALESCE(phone, '') = ''`,

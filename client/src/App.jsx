@@ -2,13 +2,16 @@ import React, { useEffect, useState, useCallback } from 'react';
 import {
   Search, MapPin, PlusCircle, Heart, SlidersHorizontal,
   Building2, CalendarCheck, LogOut, User, Trash2, CheckCircle2,
-  X, MessageCircle, Home, Megaphone, HelpCircle, ShieldCheck, Shield
+  X, MessageCircle, Home, Megaphone, HelpCircle, ShieldCheck, Shield,
+  Map as MapIcon, LayoutGrid, Pencil
 } from 'lucide-react';
 import { api, formatINR, getToken, setToken } from './api';
 import BillboardThumb from './components/BillboardThumb';
 import AuthModal from './components/AuthModal';
 import PostBillboardModal from './components/PostBillboardModal';
+import EditBillboardModal from './components/EditBillboardModal';
 import BillboardDetailModal from './components/BillboardDetailModal';
+import { BillboardBrowseMap } from './components/BillboardMap';
 import ChatPanel from './components/ChatPanel';
 import RawPropertyPanel from './components/RawPropertyPanel';
 import BulkCampaignsPanel from './components/BulkCampaignsPanel';
@@ -39,6 +42,7 @@ function getInitialTabFromPath() {
 export default function App() {
   const [user, setUser] = useState(null);
   const [tab, setTab] = useState(getInitialTabFromPath);
+  const [browseView, setBrowseView] = useState('grid'); // grid | map
   const [billboards, setBillboards] = useState([]);
   const [facets, setFacets] = useState({ categories: {}, cities: {}, localities: [] });
   const [loading, setLoading] = useState(true);
@@ -49,7 +53,6 @@ export default function App() {
   const [buyerBookings, setBuyerBookings] = useState([]);
   const [sellerBookings, setSellerBookings] = useState([]);
 
-  // OLX-style filter state
   const [filters, setFilters] = useState({
     q: '',
     city: 'All India',
@@ -68,6 +71,7 @@ export default function App() {
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [showAuth, setShowAuth] = useState(false);
   const [showPost, setShowPost] = useState(false);
+  const [editingBoard, setEditingBoard] = useState(null);
   const [selectedBoard, setSelectedBoard] = useState(null);
   const [activeChatId, setActiveChatId] = useState(null);
   const [toast, setToast] = useState('');
@@ -92,14 +96,12 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  // Support browser back/forward navigation for /privacy, /faq, etc.
   useEffect(() => {
     const onPopState = () => setTab(getInitialTabFromPath());
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Restore user session on load
   useEffect(() => {
     if (!getToken()) return;
     api.me()
@@ -107,7 +109,6 @@ export default function App() {
       .catch(() => setToken(''));
   }, []);
 
-  // Fetch billboards whenever filters change
   const fetchBillboards = useCallback(async () => {
     setLoading(true);
     try {
@@ -136,7 +137,6 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [fetchBillboards]);
 
-  // Load user-specific data when signed in
   const refreshUserData = useCallback(async () => {
     if (!user) {
       setFavoriteIds(new Set());
@@ -277,7 +277,6 @@ export default function App() {
         )}
       </div>
 
-      {/* Categories */}
       <div>
         <div className="mb-2 text-xs font-bold uppercase text-slate-500">Billboard Format</div>
         <div className="space-y-1">
@@ -302,7 +301,6 @@ export default function App() {
         </div>
       </div>
 
-      {/* Locality */}
       <div>
         <div className="mb-2 text-xs font-bold uppercase text-slate-500">Locality</div>
         <select
@@ -317,7 +315,6 @@ export default function App() {
         </select>
       </div>
 
-      {/* Owner Type */}
       <div>
         <div className="mb-2 text-xs font-bold uppercase text-slate-500">Owner Type</div>
         <select
@@ -331,7 +328,6 @@ export default function App() {
         </select>
       </div>
 
-      {/* Budget */}
       <div>
         <div className="mb-2 text-xs font-bold uppercase text-slate-500">Monthly Rent (₹)</div>
         <div className="grid grid-cols-2 gap-2">
@@ -363,7 +359,6 @@ export default function App() {
         </div>
       </div>
 
-      {/* Lighting */}
       <div>
         <div className="mb-2 text-xs font-bold uppercase text-slate-500">Lighting</div>
         <div className="flex flex-wrap gap-1.5">
@@ -383,7 +378,6 @@ export default function App() {
         </div>
       </div>
 
-      {/* Traffic */}
       <div>
         <div className="mb-2 text-xs font-bold uppercase text-slate-500">Traffic Tier</div>
         <div className="flex flex-wrap gap-1.5">
@@ -403,7 +397,6 @@ export default function App() {
         </div>
       </div>
 
-      {/* Checkboxes */}
       <div className="space-y-2">
         <label className="flex cursor-pointer items-center gap-2 rounded-lg border bg-emerald-50/60 border-emerald-200 p-2.5 text-xs font-semibold text-emerald-900">
           <input
@@ -428,7 +421,7 @@ export default function App() {
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-50">
-      {/* OLX-Style Top Header */}
+      {/* Top Header */}
       <header className="sticky top-0 z-30 border-b bg-white shadow-sm">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-3 px-4 py-3">
           <button
@@ -439,7 +432,6 @@ export default function App() {
             <span>BoardBazaar</span>
           </button>
 
-          {/* City Selector */}
           <div className="flex items-center gap-1.5 rounded-lg border-2 border-brand-900 bg-white px-2.5 py-1.5">
             <MapPin className="h-4 w-4 text-brand-900" />
             <select
@@ -454,7 +446,6 @@ export default function App() {
             </select>
           </div>
 
-          {/* Search Bar */}
           <div className="flex min-w-[220px] flex-1 items-center rounded-lg border-2 border-brand-900 bg-white pl-3">
             <input
               value={filters.q}
@@ -470,7 +461,6 @@ export default function App() {
             </span>
           </div>
 
-          {/* Right Actions */}
           <div className="flex items-center gap-2">
             {user ? (
               <div className="flex items-center gap-2">
@@ -550,12 +540,10 @@ export default function App() {
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6">
         {tab === 'browse' && (
           <div className="flex gap-6">
-            {/* Desktop OLX Filter Sidebar */}
             <aside className="sticky top-36 hidden w-64 shrink-0 self-start rounded-2xl border bg-white p-4 shadow-sm lg:block">
               {FilterPanel}
             </aside>
 
-            {/* Results Column */}
             <section className="min-w-0 flex-1">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
@@ -572,16 +560,38 @@ export default function App() {
                   </p>
                 </div>
 
-                <select
-                  value={filters.sort}
-                  onChange={(e) => setFilters({ ...filters, sort: e.target.value })}
-                  className="rounded-lg border bg-white px-3 py-1.5 text-sm font-medium text-slate-700"
-                >
-                  <option value="newest">Sort: Featured &amp; Newest</option>
-                  <option value="price_asc">Price: Low to High</option>
-                  <option value="price_desc">Price: High to Low</option>
-                  <option value="size_desc">Size: Largest First</option>
-                </select>
+                <div className="flex items-center gap-2">
+                  {/* Grid / Map View Toggle */}
+                  <div className="inline-flex rounded-lg border bg-white p-0.5">
+                    <button
+                      onClick={() => setBrowseView('grid')}
+                      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold ${
+                        browseView === 'grid' ? 'bg-brand-900 text-white' : 'text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      <LayoutGrid className="h-3.5 w-3.5" /> Grid
+                    </button>
+                    <button
+                      onClick={() => setBrowseView('map')}
+                      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold ${
+                        browseView === 'map' ? 'bg-brand-900 text-white' : 'text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      <MapIcon className="h-3.5 w-3.5" /> Map
+                    </button>
+                  </div>
+
+                  <select
+                    value={filters.sort}
+                    onChange={(e) => setFilters({ ...filters, sort: e.target.value })}
+                    className="rounded-lg border bg-white px-3 py-1.5 text-sm font-medium text-slate-700"
+                  >
+                    <option value="newest">Sort: Featured &amp; Newest</option>
+                    <option value="price_asc">Price: Low to High</option>
+                    <option value="price_desc">Price: High to Low</option>
+                    <option value="size_desc">Size: Largest First</option>
+                  </select>
+                </div>
               </div>
 
               {loading ? (
@@ -606,6 +616,12 @@ export default function App() {
                     </button>
                   </div>
                 </div>
+              ) : browseView === 'map' ? (
+                <BillboardBrowseMap
+                  billboards={billboards}
+                  selectedCity={filters.city}
+                  onSelectBoard={(b) => setSelectedBoard(b)}
+                />
               ) : (
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
                   {billboards.map((board) => {
@@ -660,13 +676,10 @@ export default function App() {
                             <span className="truncate">{board.locality}, {board.city}</span>
                           </div>
 
-                          {/* Verification & Ownership Badges */}
                           <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                             <span
                               className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                permitVerified
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : 'bg-amber-100 text-amber-800'
+                                permitVerified ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
                               }`}
                             >
                               <ShieldCheck className="h-3 w-3" />
@@ -693,7 +706,6 @@ export default function App() {
           </div>
         )}
 
-        {/* BULK CAMPAIGN REQUESTS (OPEN EoI) TAB */}
         {tab === 'campaigns' && (
           <BulkCampaignsPanel
             user={user}
@@ -705,7 +717,6 @@ export default function App() {
           />
         )}
 
-        {/* OFFER ROOFTOP / WALL / PLOT TAB */}
         {tab === 'raw_property' && (
           <RawPropertyPanel
             user={user}
@@ -715,7 +726,6 @@ export default function App() {
           />
         )}
 
-        {/* CHATS TAB */}
         {tab === 'chats' && user && (
           <ChatPanel
             user={user}
@@ -724,17 +734,14 @@ export default function App() {
           />
         )}
 
-        {/* TRUST & FAQ TAB */}
         {tab === 'faq' && (
           <TrustFaqPanel onOpenPrivacy={() => navigateTab('privacy')} />
         )}
 
-        {/* PUBLIC /privacy PAGE */}
         {tab === 'privacy' && (
           <PrivacyPolicyPage onBack={() => navigateTab('browse')} />
         )}
 
-        {/* SAVED TAB */}
         {tab === 'saved' && (
           <div>
             <h2 className="mb-4 text-xl font-bold text-brand-900">Saved Billboards</h2>
@@ -763,7 +770,6 @@ export default function App() {
           </div>
         )}
 
-        {/* BUYER RENTALS TAB */}
         {tab === 'rentals' && (
           <div>
             <h2 className="mb-4 text-xl font-bold text-brand-900">My Campaign Rentals</h2>
@@ -807,7 +813,6 @@ export default function App() {
           </div>
         )}
 
-        {/* SELLER HUB TAB */}
         {tab === 'listings' && (
           <div className="space-y-8">
             <div>
@@ -857,9 +862,20 @@ export default function App() {
                           }`}>
                             {board.permit_status || 'Self-Declared'}
                           </span>
+                          {board.latitude && board.longitude && (
+                            <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold text-sky-800">
+                              Map Pin Saved
+                            </span>
+                          )}
                         </div>
                       </div>
-                      <div className="mt-4 flex items-center gap-2 border-t pt-3">
+                      <div className="mt-4 flex flex-wrap items-center gap-2 border-t pt-3">
+                        <button
+                          onClick={() => setEditingBoard(board)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-brand-900 px-3 py-1.5 text-xs font-semibold text-brand-900 hover:bg-brand-50"
+                        >
+                          <Pencil className="h-3.5 w-3.5" /> Edit / Pin
+                        </button>
                         <button
                           onClick={() => handleToggleAvailability(board)}
                           className="rounded-lg border px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
@@ -915,7 +931,7 @@ export default function App() {
         )}
       </main>
 
-      {/* Footer with Direct /privacy, FAQ, and Anti-Fraud Links */}
+      {/* Footer */}
       <footer className="mt-12 border-t bg-white">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-6 text-xs text-slate-500">
           <div>
@@ -978,6 +994,18 @@ export default function App() {
             fetchBillboards();
             refreshUserData();
             notify('Billboard published live!');
+          }}
+        />
+      )}
+
+      {editingBoard && (
+        <EditBillboardModal
+          board={editingBoard}
+          onClose={() => setEditingBoard(null)}
+          onUpdated={() => {
+            fetchBillboards();
+            refreshUserData();
+            notify('Billboard updated!');
           }}
         />
       )}

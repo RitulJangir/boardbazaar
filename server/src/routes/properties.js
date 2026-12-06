@@ -2,9 +2,9 @@ const express = require('express');
 const { v4: uuidv4 } = require('uuid');
 const { getPool } = require('../db');
 const { requireAuth } = require('../middleware/auth');
+const { notifyNewRawProperty } = require('../utils/mailer');
 
 const router = express.Router();
-
 const ALLOWED_STATUSES = ['Submitted', 'Reviewing', 'Verified', 'Rejected'];
 let tableEnsured = false;
 
@@ -46,14 +46,14 @@ async function requirePool(res) {
 
 function isAdminUser(user) {
   if (!user || !user.email) return false;
-  const admins = String(process.env.ADMIN_EMAIL || '')
+  const admins = String(process.env.ADMIN_EMAIL || 'startupbillboard@gmail.com')
     .split(',')
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
   return admins.includes(String(user.email).toLowerCase());
 }
 
-// POST /api/properties — Landowner submits rooftop / wall / plot for hoarding setup
+// POST /api/properties
 router.post('/', requireAuth, async (req, res, next) => {
   try {
     const pool = await requirePool(res);
@@ -97,28 +97,21 @@ router.post('/', requireAuth, async (req, res, next) => {
         'Application submitted. Next step: site visibility & ownership verification.'
       ) RETURNING *`,
       [
-        id,
-        trackingCode,
-        req.user.id,
-        String(property_type).trim(),
-        String(owner_type).trim(),
-        String(city).trim(),
-        String(locality).trim(),
-        String(landmark).trim(),
-        Math.max(0, Number(area_sqft) || 0),
-        String(facing_road).trim(),
+        id, trackingCode, req.user.id,
+        String(property_type).trim(), String(owner_type).trim(),
+        String(city).trim(), String(locality).trim(), String(landmark).trim(),
+        Math.max(0, Number(area_sqft) || 0), String(facing_road).trim(),
         Math.max(0, Number(expected_monthly_rent) || 0),
-        Boolean(ownership_proof_ready),
-        phone,
-        String(notes).trim()
+        Boolean(ownership_proof_ready), phone, String(notes).trim()
       ]
     );
 
-    // Auto-save phone to user profile if empty
     await pool.query(
       `UPDATE users SET phone = $1 WHERE id = $2 AND COALESCE(phone, '') = ''`,
       [phone, req.user.id]
     );
+
+    notifyNewRawProperty({ property: rows[0], ownerEmail: req.user.email }).catch(() => {});
 
     res.status(201).json({ property: rows[0] });
   } catch (err) {
@@ -126,7 +119,7 @@ router.post('/', requireAuth, async (req, res, next) => {
   }
 });
 
-// GET /api/properties/mine — User's submitted raw properties (or all if ADMIN_EMAIL)
+// GET /api/properties/mine
 router.get('/mine', requireAuth, async (req, res, next) => {
   try {
     const pool = await requirePool(res);
@@ -141,9 +134,7 @@ router.get('/mine', requireAuth, async (req, res, next) => {
            ORDER BY rp.updated_at DESC`
         )
       : await pool.query(
-          `SELECT * FROM raw_properties
-           WHERE user_id = $1
-           ORDER BY updated_at DESC`,
+          `SELECT * FROM raw_properties WHERE user_id = $1 ORDER BY updated_at DESC`,
           [req.user.id]
         );
 
@@ -153,7 +144,7 @@ router.get('/mine', requireAuth, async (req, res, next) => {
   }
 });
 
-// GET /api/properties/track/:code — Public status lookup by Tracking ID (e.g., PROP-A1B2C3)
+// GET /api/properties/track/:code
 router.get('/track/:code', async (req, res, next) => {
   try {
     const pool = await requirePool(res);
@@ -165,21 +156,18 @@ router.get('/track/:code', async (req, res, next) => {
     const { rows } = await pool.query(
       `SELECT tracking_code, property_type, owner_type, city, locality,
               area_sqft, expected_monthly_rent, status, status_note, created_at, updated_at
-       FROM raw_properties
-       WHERE UPPER(tracking_code) = $1`,
+       FROM raw_properties WHERE UPPER(tracking_code) = $1`,
       [code]
     );
 
-    if (!rows[0]) {
-      return res.status(404).json({ error: `No application found for ID "${code}".` });
-    }
+    if (!rows[0]) return res.status(404).json({ error: `No application found for ID "${code}".` });
     res.json({ property: rows[0] });
   } catch (err) {
     next(err);
   }
 });
 
-// PATCH /api/properties/:id/status — Admin updates application status (Submitted -> Reviewing -> Verified)
+// PATCH /api/properties/:id/status
 router.patch('/:id/status', requireAuth, async (req, res, next) => {
   try {
     const pool = await requirePool(res);
@@ -202,10 +190,8 @@ router.patch('/:id/status', requireAuth, async (req, res, next) => {
     };
 
     const { rows } = await pool.query(
-      `UPDATE raw_properties
-       SET status = $1, status_note = $2, updated_at = NOW()
-       WHERE id = $3
-       RETURNING *`,
+      `UPDATE raw_properties SET status = $1, status_note = $2, updated_at = NOW()
+       WHERE id = $3 RETURNING *`,
       [status, String(status_note || defaultNotes[status]).trim(), req.params.id]
     );
 
@@ -216,7 +202,7 @@ router.patch('/:id/status', requireAuth, async (req, res, next) => {
   }
 });
 
-// DELETE /api/properties/:id — Owner withdraws their submission
+// DELETE /api/properties/:id
 router.delete('/:id', requireAuth, async (req, res, next) => {
   try {
     const pool = await requirePool(res);

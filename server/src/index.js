@@ -5,7 +5,8 @@ const helmet = require('helmet');
 const path = require('path');
 const fs = require('fs');
 const rateLimit = require('express-rate-limit');
-const { initDb } = require('./db');
+const { initDb, getPool } = require('./db');
+const { notifyNewBooking } = require('./utils/mailer');
 
 const authRoutes = require('./routes/auth');
 const billboardRoutes = require('./routes/billboards');
@@ -27,16 +28,33 @@ app.use(
     contentSecurityPolicy: {
       directives: {
         ...helmet.contentSecurityPolicy.getDefaultDirectives(),
-        'script-src': ["'self'", "'unsafe-inline'", 'https://accounts.google.com/gsi/client'],
+        'script-src': [
+          "'self'",
+          "'unsafe-inline'",
+          'https://accounts.google.com/gsi/client',
+          'https://unpkg.com'
+        ],
         'frame-src': ["'self'", 'https://accounts.google.com/gsi/'],
-        'connect-src': ["'self'", 'https://accounts.google.com/gsi/'],
-        'style-src': ["'self'", "'unsafe-inline'", 'https://accounts.google.com/gsi/style'],
+        'connect-src': [
+          "'self'",
+          'https://accounts.google.com/gsi/',
+          'https://*.tile.openstreetmap.org',
+          'https://nominatim.openstreetmap.org'
+        ],
+        'style-src': [
+          "'self'",
+          "'unsafe-inline'",
+          'https://accounts.google.com/gsi/style',
+          'https://unpkg.com'
+        ],
         'img-src': [
           "'self'",
           'data:',
           'blob:',
           'https://ik.imagekit.io',
           'https://*.googleusercontent.com',
+          'https://*.tile.openstreetmap.org',
+          'https://unpkg.com',
           'https:'
         ]
       }
@@ -61,9 +79,48 @@ const uploadsDir = path.join(__dirname, '..', 'uploads');
 fs.mkdirSync(uploadsDir, { recursive: true });
 app.use('/uploads', express.static(uploadsDir));
 
-// Health check
+// Health check (ping this from UptimeRobot every 10 mins to prevent cold starts)
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', service: 'BoardBazaar API' });
+});
+
+// Non-intrusive email alert hook when a new booking is created
+app.use('/api/bookings', (req, res, next) => {
+  if (req.method === 'POST' && (req.path === '/' || req.path === '')) {
+    const origJson = res.json.bind(res);
+    res.json = (payload) => {
+      if (res.statusCode >= 200 && res.statusCode < 300 && payload && payload.booking) {
+        const bk = payload.booking;
+        const pool = getPool();
+        if (pool && bk.billboard_id) {
+          pool
+            .query(
+              `SELECT b.title, u.email AS seller_email
+               FROM billboards b
+               JOIN users u ON u.id = b.seller_id
+               WHERE b.id = $1`,
+              [bk.billboard_id]
+            )
+            .then(({ rows }) => {
+              if (rows[0] && rows[0].seller_email) {
+                notifyNewBooking({
+                  sellerEmail: rows[0].seller_email,
+                  buyerName: bk.buyer_name || bk.company_name || 'Advertiser',
+                  campaignName: bk.campaign_name,
+                  billboardTitle: rows[0].title,
+                  startDate: bk.start_date,
+                  months: bk.months,
+                  grandTotal: bk.grand_total
+                });
+              }
+            })
+            .catch(() => {});
+        }
+      }
+      return origJson(payload);
+    };
+  }
+  next();
 });
 
 // API Routes

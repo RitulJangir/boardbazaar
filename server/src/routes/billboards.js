@@ -27,11 +27,19 @@ async function ensureBillboardColumns() {
     await pool.query(`
       ALTER TABLE billboards ADD COLUMN IF NOT EXISTS owner_type TEXT DEFAULT 'Media Agency';
       ALTER TABLE billboards ADD COLUMN IF NOT EXISTS permit_status TEXT DEFAULT 'Self-Declared';
+      ALTER TABLE billboards ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
+      ALTER TABLE billboards ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
     `);
     columnsEnsured = true;
   } catch (err) {
     console.error('Could not ensure billboard metadata columns:', err.message);
   }
+}
+
+function parseCoord(val) {
+  if (val === '' || val === null || val === undefined) return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
 }
 
 async function attachMetadata(boards) {
@@ -42,14 +50,16 @@ async function attachMetadata(boards) {
     return boards.map((b) => ({
       ...b,
       owner_type: b.owner_type || 'Media Agency',
-      permit_status: b.permit_status || 'Self-Declared'
+      permit_status: b.permit_status || 'Self-Declared',
+      latitude: parseCoord(b.latitude),
+      longitude: parseCoord(b.longitude)
     }));
   }
 
   try {
     const ids = boards.map((b) => b.id);
     const { rows } = await pool.query(
-      'SELECT id, owner_type, permit_status FROM billboards WHERE id = ANY($1::text[])',
+      'SELECT id, owner_type, permit_status, latitude, longitude FROM billboards WHERE id = ANY($1::text[])',
       [ids]
     );
     const metaMap = new Map(rows.map((r) => [r.id, r]));
@@ -58,14 +68,18 @@ async function attachMetadata(boards) {
       return {
         ...b,
         owner_type: (m && m.owner_type) || b.owner_type || 'Media Agency',
-        permit_status: (m && m.permit_status) || b.permit_status || 'Self-Declared'
+        permit_status: (m && m.permit_status) || b.permit_status || 'Self-Declared',
+        latitude: m ? parseCoord(m.latitude) : parseCoord(b.latitude),
+        longitude: m ? parseCoord(m.longitude) : parseCoord(b.longitude)
       };
     });
   } catch (_err) {
     return boards.map((b) => ({
       ...b,
       owner_type: b.owner_type || 'Media Agency',
-      permit_status: b.permit_status || 'Self-Declared'
+      permit_status: b.permit_status || 'Self-Declared',
+      latitude: parseCoord(b.latitude),
+      longitude: parseCoord(b.longitude)
     }));
   }
 }
@@ -109,7 +123,7 @@ async function saveUploadedImage(file) {
   return `/uploads/${fileName}`;
 }
 
-// GET /api/billboards — OLX-style filtering, sorting, and dynamic facet counts
+// GET /api/billboards
 router.get('/', async (req, res, next) => {
   try {
     const {
@@ -180,7 +194,7 @@ router.get('/', async (req, res, next) => {
   }
 });
 
-// GET /api/billboards/mine/list — Seller's own billboards
+// GET /api/billboards/mine/list
 router.get('/mine/list', requireAuth, async (req, res, next) => {
   try {
     const rawAll = await db.listBillboards();
@@ -204,7 +218,7 @@ router.get('/:id', async (req, res, next) => {
   }
 });
 
-// POST /api/billboards — Create a new billboard listing
+// POST /api/billboards
 router.post('/', requireAuth, upload.single('image'), async (req, res, next) => {
   try {
     const {
@@ -213,7 +227,9 @@ router.post('/', requireAuth, upload.single('image'), async (req, res, next) => 
       traffic, daily_impressions, min_months, printing_cost,
       description, image_url, seller_phone,
       owner_type = 'Media Agency',
-      permit_status = 'Self-Declared'
+      permit_status = 'Self-Declared',
+      latitude,
+      longitude
     } = req.body;
 
     if (!title || !category || !city || !locality || !width_ft || !height_ft || !monthly_price) {
@@ -226,6 +242,8 @@ router.post('/', requireAuth, upload.single('image'), async (req, res, next) => 
     const safePermitStatus = ALLOWED_PERMIT_STATUSES.includes(permit_status)
       ? permit_status
       : 'Self-Declared';
+    const lat = parseCoord(latitude);
+    const lng = parseCoord(longitude);
 
     const seller = await db.findUserById(req.user.id);
     const contactPhone = String(
@@ -265,6 +283,8 @@ router.post('/', requireAuth, upload.single('image'), async (req, res, next) => 
       verified: safePermitStatus === 'Verified Permit',
       owner_type: safeOwnerType,
       permit_status: safePermitStatus,
+      latitude: lat,
+      longitude: lng,
       description: (description || '').trim(),
       image_url: uploadedPath,
       seller_name: seller ? seller.name : req.user.name,
@@ -275,8 +295,10 @@ router.post('/', requireAuth, upload.single('image'), async (req, res, next) => 
     await ensureBillboardColumns();
     if (pool) {
       await pool.query(
-        `UPDATE billboards SET owner_type = $1, permit_status = $2 WHERE id = $3`,
-        [safeOwnerType, safePermitStatus, created.id]
+        `UPDATE billboards
+         SET owner_type = $1, permit_status = $2, latitude = $3, longitude = $4
+         WHERE id = $5`,
+        [safeOwnerType, safePermitStatus, lat, lng, created.id]
       );
     }
 
@@ -284,7 +306,9 @@ router.post('/', requireAuth, upload.single('image'), async (req, res, next) => 
       billboard: {
         ...created,
         owner_type: safeOwnerType,
-        permit_status: safePermitStatus
+        permit_status: safePermitStatus,
+        latitude: lat,
+        longitude: lng
       }
     });
   } catch (err) {
@@ -292,7 +316,7 @@ router.post('/', requireAuth, upload.single('image'), async (req, res, next) => 
   }
 });
 
-// PATCH /api/billboards/:id — Owner updates details or availability
+// PATCH /api/billboards/:id — Full Seller Edit + Availability + Map Pin
 router.patch('/:id', requireAuth, async (req, res, next) => {
   try {
     const board = await db.getBillboardById(req.params.id);
@@ -300,32 +324,76 @@ router.patch('/:id', requireAuth, async (req, res, next) => {
     if (board.seller_id !== req.user.id) {
       return res.status(403).json({ error: 'You can only edit your own billboard listings.' });
     }
+
     const updated = await db.updateBillboard(req.params.id, req.body);
 
     const pool = getPool();
-    if (pool && (req.body.owner_type || req.body.permit_status)) {
+    if (pool) {
       await ensureBillboardColumns();
-      const nextOwner = ALLOWED_OWNER_TYPES.includes(req.body.owner_type)
-        ? req.body.owner_type
-        : board.owner_type || 'Media Agency';
-      const nextPermit = ALLOWED_PERMIT_STATUSES.includes(req.body.permit_status)
-        ? req.body.permit_status
-        : board.permit_status || 'Self-Declared';
-      await pool.query(
-        'UPDATE billboards SET owner_type = $1, permit_status = $2 WHERE id = $3',
-        [nextOwner, nextPermit, req.params.id]
-      );
-      updated.owner_type = nextOwner;
-      updated.permit_status = nextPermit;
+      const setParts = [];
+      const values = [];
+
+      const textFields = [
+        'title', 'category', 'city', 'locality', 'landmark',
+        'lighting', 'traffic', 'description'
+      ];
+      for (const field of textFields) {
+        if (req.body[field] !== undefined) {
+          values.push(String(req.body[field]).trim());
+          setParts.push(`${field} = $${values.length}`);
+        }
+      }
+
+      const numFields = [
+        'width_ft', 'height_ft', 'monthly_price',
+        'daily_impressions', 'min_months', 'printing_cost'
+      ];
+      for (const field of numFields) {
+        if (req.body[field] !== undefined && req.body[field] !== '') {
+          values.push(Number(req.body[field]));
+          setParts.push(`${field} = $${values.length}`);
+        }
+      }
+
+      if (req.body.available !== undefined) {
+        values.push(Boolean(req.body.available));
+        setParts.push(`available = $${values.length}`);
+      }
+      if (req.body.owner_type && ALLOWED_OWNER_TYPES.includes(req.body.owner_type)) {
+        values.push(req.body.owner_type);
+        setParts.push(`owner_type = $${values.length}`);
+      }
+      if (req.body.permit_status && ALLOWED_PERMIT_STATUSES.includes(req.body.permit_status)) {
+        values.push(req.body.permit_status);
+        setParts.push(`permit_status = $${values.length}`);
+      }
+      if (req.body.latitude !== undefined) {
+        values.push(parseCoord(req.body.latitude));
+        setParts.push(`latitude = $${values.length}`);
+      }
+      if (req.body.longitude !== undefined) {
+        values.push(parseCoord(req.body.longitude));
+        setParts.push(`longitude = $${values.length}`);
+      }
+
+      if (setParts.length > 0) {
+        values.push(req.params.id);
+        await pool.query(
+          `UPDATE billboards SET ${setParts.join(', ')} WHERE id = $${values.length}`,
+          values
+        );
+      }
     }
 
-    res.json({ billboard: updated });
+    const fresh = await db.getBillboardById(req.params.id);
+    const [enriched] = await attachMetadata([fresh || updated]);
+    res.json({ billboard: enriched });
   } catch (err) {
     next(err);
   }
 });
 
-// DELETE /api/billboards/:id — Owner deletes listing
+// DELETE /api/billboards/:id
 router.delete('/:id', requireAuth, async (req, res, next) => {
   try {
     const board = await db.getBillboardById(req.params.id);

@@ -2,6 +2,7 @@ const express = require('express');
 const { v4: uuidv4 } = require('uuid');
 const { getPool } = require('../db');
 const { requireAuth } = require('../middleware/auth');
+const { notifyNewCampaignPitch } = require('../utils/mailer');
 
 const router = express.Router();
 let tablesEnsured = false;
@@ -52,7 +53,7 @@ async function requirePool(res) {
   return pool;
 }
 
-// GET /api/campaigns — Open EoI board of bulk campaign requirements
+// GET /api/campaigns
 router.get('/', async (req, res, next) => {
   try {
     const pool = await requirePool(res);
@@ -92,22 +93,18 @@ router.get('/', async (req, res, next) => {
   }
 });
 
-// GET /api/campaigns/mine — Buyer's posted requirements with all incoming seller pitches
+// GET /api/campaigns/mine
 router.get('/mine', requireAuth, async (req, res, next) => {
   try {
     const pool = await requirePool(res);
     if (!pool) return;
 
     const { rows: campaigns } = await pool.query(
-      `SELECT * FROM campaign_requests
-       WHERE buyer_id = $1
-       ORDER BY created_at DESC`,
+      `SELECT * FROM campaign_requests WHERE buyer_id = $1 ORDER BY created_at DESC`,
       [req.user.id]
     );
 
-    if (campaigns.length === 0) {
-      return res.json({ campaigns: [] });
-    }
+    if (campaigns.length === 0) return res.json({ campaigns: [] });
 
     const ids = campaigns.map((c) => c.id);
     const { rows: pitches } = await pool.query(
@@ -133,35 +130,24 @@ router.get('/mine', requireAuth, async (req, res, next) => {
       pitchesByCampaign.get(p.campaign_id).push(p);
     }
 
-    const enriched = campaigns.map((c) => ({
-      ...c,
-      pitches: pitchesByCampaign.get(c.id) || []
-    }));
-
-    res.json({ campaigns: enriched });
+    res.json({
+      campaigns: campaigns.map((c) => ({ ...c, pitches: pitchesByCampaign.get(c.id) || [] }))
+    });
   } catch (err) {
     next(err);
   }
 });
 
-// POST /api/campaigns — Advertiser posts a new bulk campaign requirement (Open EoI)
+// POST /api/campaigns
 router.post('/', requireAuth, async (req, res, next) => {
   try {
     const pool = await requirePool(res);
     if (!pool) return;
 
     const {
-      title,
-      company_name = '',
-      city,
-      localities = '',
-      formats = 'Hoarding',
-      boards_needed = 3,
-      total_budget = 0,
-      start_date,
-      duration_months = 1,
-      contact_phone = '',
-      notes = ''
+      title, company_name = '', city, localities = '', formats = 'Hoarding',
+      boards_needed = 3, total_budget = 0, start_date, duration_months = 1,
+      contact_phone = '', notes = ''
     } = req.body;
 
     if (!title || !city || !start_date || !total_budget) {
@@ -182,19 +168,13 @@ router.post('/', requireAuth, async (req, res, next) => {
         $12, $13, 'Open'
       ) RETURNING *`,
       [
-        id,
-        req.user.id,
-        String(title).trim(),
-        String(company_name).trim(),
-        String(city).trim(),
-        String(localities).trim(),
-        String(formats).trim(),
+        id, req.user.id, String(title).trim(), String(company_name).trim(),
+        String(city).trim(), String(localities).trim(), String(formats).trim(),
         Math.max(1, Number(boards_needed) || 1),
         Math.max(1000, Number(total_budget) || 0),
         String(start_date).trim(),
         Math.max(1, Number(duration_months) || 1),
-        phone,
-        String(notes).trim()
+        phone, String(notes).trim()
       ]
     );
 
@@ -211,7 +191,7 @@ router.post('/', requireAuth, async (req, res, next) => {
   }
 });
 
-// POST /api/campaigns/:id/pitch — Seller pitches a board or proposal to an Open EoI
+// POST /api/campaigns/:id/pitch
 router.post('/:id/pitch', requireAuth, async (req, res, next) => {
   try {
     const pool = await requirePool(res);
@@ -224,7 +204,10 @@ router.post('/:id/pitch', requireAuth, async (req, res, next) => {
     }
 
     const { rows: campaigns } = await pool.query(
-      'SELECT id, buyer_id, status FROM campaign_requests WHERE id = $1',
+      `SELECT cr.id, cr.buyer_id, cr.title, cr.status, u.email AS buyer_email
+       FROM campaign_requests cr
+       JOIN users u ON u.id = cr.buyer_id
+       WHERE cr.id = $1`,
       [req.params.id]
     );
     const camp = campaigns[0];
@@ -248,19 +231,22 @@ router.post('/:id/pitch', requireAuth, async (req, res, next) => {
       validBoardId = boards[0].id;
     }
 
+    const priceNum = Math.max(0, Number(proposed_price) || 0);
     const { rows } = await pool.query(
       `INSERT INTO campaign_pitches (id, campaign_id, seller_id, billboard_id, proposed_price, message)
        VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING *`,
-      [
-        `pitch-${uuidv4().slice(0, 8)}`,
-        req.params.id,
-        req.user.id,
-        validBoardId,
-        Math.max(0, Number(proposed_price) || 0),
-        cleanMsg
-      ]
+      [`pitch-${uuidv4().slice(0, 8)}`, req.params.id, req.user.id, validBoardId, priceNum, cleanMsg]
     );
+
+    const { rows: sellerRows } = await pool.query('SELECT name FROM users WHERE id = $1', [req.user.id]);
+    notifyNewCampaignPitch({
+      buyerEmail: camp.buyer_email,
+      sellerName: sellerRows[0]?.name || req.user.name || 'A media owner',
+      campaignTitle: camp.title,
+      proposedPrice: priceNum,
+      message: cleanMsg
+    }).catch(() => {});
 
     res.status(201).json({ pitch: rows[0] });
   } catch (err) {
@@ -268,7 +254,7 @@ router.post('/:id/pitch', requireAuth, async (req, res, next) => {
   }
 });
 
-// PATCH /api/campaigns/:id/status — Buyer toggles Open / Closed
+// PATCH /api/campaigns/:id/status
 router.patch('/:id/status', requireAuth, async (req, res, next) => {
   try {
     const pool = await requirePool(res);
@@ -276,10 +262,8 @@ router.patch('/:id/status', requireAuth, async (req, res, next) => {
 
     const status = req.body.status === 'Closed' ? 'Closed' : 'Open';
     const { rows } = await pool.query(
-      `UPDATE campaign_requests
-       SET status = $1, updated_at = NOW()
-       WHERE id = $2 AND buyer_id = $3
-       RETURNING *`,
+      `UPDATE campaign_requests SET status = $1, updated_at = NOW()
+       WHERE id = $2 AND buyer_id = $3 RETURNING *`,
       [status, req.params.id, req.user.id]
     );
     if (!rows[0]) return res.status(404).json({ error: 'Campaign requirement not found or access denied.' });
@@ -289,7 +273,7 @@ router.patch('/:id/status', requireAuth, async (req, res, next) => {
   }
 });
 
-// DELETE /api/campaigns/:id — Buyer deletes requirement
+// DELETE /api/campaigns/:id
 router.delete('/:id', requireAuth, async (req, res, next) => {
   try {
     const pool = await requirePool(res);

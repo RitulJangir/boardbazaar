@@ -2,7 +2,7 @@ import React from 'react';
 import { Shield, Mail, ArrowLeft, Lock, Trash2 } from 'lucide-react';
 
 export default function PrivacyPolicyPage({ onBack }) {
-  const supportEmail = 'support@boardbazaar.in';
+  const supportEmail = 'startupbillboard@gmail.com';
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -13,7 +13,7 @@ export default function PrivacyPolicyPage({ onBack }) {
         >
           <ArrowLeft className="h-4 w-4" /> Back to BoardBazaar Marketplace
         </button>
-        <span className="text-xs text-slate-500">Last updated: November 2026</span>
+        <span className="text-xs text-slate-500">Last updated: December 2026</span>
       </div>
 
       <div className="rounded-2xl border bg-white p-6 sm:p-8 shadow-sm space-y-6">
@@ -34,7 +34,7 @@ export default function PrivacyPolicyPage({ onBack }) {
           <ul className="list-disc space-y-1.5 pl-5 text-sm text-slate-600">
             <li><strong>Account &amp; Authentication Details:</strong> Your full name, email address, and profile avatar when you register with email/password or sign in using Google OAuth 2.0.</li>
             <li><strong>Contact Information:</strong> Your mobile or WhatsApp number (provided voluntarily when posting a billboard, registering a rooftop/plot, confirming a booking, or enabling WhatsApp access in chat).</li>
-            <li><strong>Listing &amp; Property Details:</strong> Billboard dimensions, city, locality, landmarks, monthly rent, permit declaration, site photos, and raw property details submitted by landowners.</li>
+            <li><strong>Listing &amp; Property Details:</strong> Billboard dimensions, city, locality, landmarks, map pin coordinates, monthly rent, permit declaration, site photos, and raw property details submitted by landowners.</li>
             <li><strong>Marketplace Communications:</strong> Messages exchanged inside BoardBazaar&apos;s buyer–seller chat, campaign booking details, and bulk campaign requirements/pitches.</li>
           </ul>
         </section>
@@ -42,9 +42,9 @@ export default function PrivacyPolicyPage({ onBack }) {
         <section className="space-y-2">
           <h2 className="text-lg font-bold text-brand-900">2. How We Use Your Data</h2>
           <ul className="list-disc space-y-1.5 pl-5 text-sm text-slate-600">
-            <li>To authenticate your account securely and enable you to list, search, chat, pitch, and book outdoor advertising spaces.</li>
+            <li>To authenticate your account securely and enable you to list, search, map, chat, pitch, and book outdoor advertising spaces.</li>
+            <li>To send transactional email alerts when you receive a new buyer message, rental booking, or campaign pitch.</li>
             <li>To protect your contact privacy: seller mobile numbers remain hidden by default and are shared with a specific buyer <strong>only</strong> when the seller explicitly enables WhatsApp access inside a chat thread.</li>
-            <li>To process property verification status tracking (Submitted → Reviewing → Verified) and prevent fraudulent or duplicate listings.</li>
             <li>We do <strong>not</strong> sell, rent, or trade your personal phone number or email address to third-party telemarketers or data brokers.</li>
           </ul>
         </section>
@@ -52,7 +52,7 @@ export default function PrivacyPolicyPage({ onBack }) {
         <section className="space-y-2">
           <h2 className="text-lg font-bold text-brand-900">3. Infrastructure &amp; Third-Party Services</h2>
           <p className="text-sm leading-relaxed text-slate-600">
-            To run BoardBazaar reliably, we use industry-standard service providers solely for hosting and authentication: Google Sign-In (identity verification), Neon PostgreSQL (database storage), ImageKit (billboard photo hosting), and Render (application hosting). Passwords for email accounts are stored using one-way cryptographic hashing (bcrypt), and traffic is encrypted over HTTPS.
+            To run BoardBazaar reliably, we use trusted service providers solely for hosting, maps, notifications, and authentication: Google Sign-In (identity verification), Neon PostgreSQL (database storage), ImageKit (billboard photo hosting), OpenStreetMap (map tiles), Brevo (transactional email alerts), and Render (application hosting). Passwords for email accounts are stored using one-way cryptographic hashing (bcrypt), and traffic is encrypted over HTTPS.
           </p>
         </section>
 

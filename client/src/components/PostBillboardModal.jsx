@@ -1,17 +1,13 @@
 import React, { useState } from 'react';
-import { X, Upload, ShieldCheck } from 'lucide-react';
+import { X, Upload, ShieldCheck, MapPin } from 'lucide-react';
 import { api } from '../api';
+import { BillboardMap } from './BillboardMap';
 
 const CITIES = ['Bengaluru', 'Mumbai', 'Delhi NCR', 'Hyderabad', 'Pune', 'Chennai', 'Kolkata', 'Ahmedabad'];
 const CATEGORIES = ['Hoarding', 'Digital LED', 'Unipole', 'Gantry', 'Bus Shelter', 'Mall Facade'];
 const LIGHTING_OPTS = ['Frontlit', 'Backlit', 'Digital LED', 'Non-lit'];
 const TRAFFIC_OPTS = ['Premium', 'High', 'Medium'];
-const OWNER_TYPES = [
-  'Media Agency',
-  'Individual Property Owner',
-  'Commercial Building',
-  'Housing Society'
-];
+const OWNER_TYPES = ['Media Agency', 'Individual Property Owner', 'Commercial Building', 'Housing Society'];
 const PERMIT_STATUSES = ['Verified Permit', 'Self-Declared'];
 
 export default function PostBillboardModal({ user, onClose, onCreated, onUserUpdated }) {
@@ -32,6 +28,8 @@ export default function PostBillboardModal({ user, onClose, onCreated, onUserUpd
     owner_type: 'Media Agency',
     permit_status: 'Self-Declared',
     seller_phone: user?.phone || '',
+    latitude: '',
+    longitude: '',
     description: '',
     image_url: ''
   });
@@ -53,7 +51,9 @@ export default function PostBillboardModal({ user, onClose, onCreated, onUserUpd
     try {
       const fd = new FormData();
       Object.entries(form).forEach(([key, val]) => {
-        fd.append(key, val);
+        if (val !== '' && val !== null && val !== undefined) {
+          fd.append(key, String(val));
+        }
       });
       if (imageFile) {
         fd.append('image', imageFile);
@@ -81,7 +81,7 @@ export default function PostBillboardModal({ user, onClose, onCreated, onUserUpd
           <div>
             <h2 className="text-xl font-bold text-brand-900">Post a Billboard</h2>
             <p className="text-xs text-slate-500">
-              List your erected hoarding, LED screen, or unipole with transparent permit &amp; ownership details.
+              List your erected hoarding, LED screen, or unipole with exact map pin &amp; permit details.
             </p>
           </div>
           <button onClick={onClose} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100">
@@ -140,6 +140,22 @@ export default function PostBillboardModal({ user, onClose, onCreated, onUserUpd
             </div>
           </div>
 
+          {/* Interactive Map Pin Drop */}
+          <div className="rounded-xl border bg-slate-50 p-3.5">
+            <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-brand-900">
+              <MapPin className="h-4 w-4 text-brand-600" />
+              Drop Exact Hoarding Pin on Map (Recommended)
+            </div>
+            <BillboardMap
+              mode="pick"
+              city={form.city}
+              latitude={form.latitude}
+              longitude={form.longitude}
+              heightClass="h-52"
+              onChange={(lat, lng) => setForm((prev) => ({ ...prev, latitude: lat, longitude: lng }))}
+            />
+          </div>
+
           {/* Ownership & Municipal Permit Verification */}
           <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5">
             <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-emerald-900">
@@ -168,9 +184,6 @@ export default function PostBillboardModal({ user, onClose, onCreated, onUserUpd
                 >
                   {PERMIT_STATUSES.map((p) => <option key={p} value={p}>{p}</option>)}
                 </select>
-                <p className="mt-0.5 text-[11px] text-slate-600">
-                  Select &ldquo;Verified Permit&rdquo; only if active municipal hoarding licence &amp; structural certificate are ready for buyer inspection.
-                </p>
               </div>
             </div>
           </div>
