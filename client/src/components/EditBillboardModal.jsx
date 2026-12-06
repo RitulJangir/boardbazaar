@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X, ShieldCheck, MapPin } from 'lucide-react';
 import { api } from '../api';
 import { BillboardMap } from './BillboardMap';
+import PhotoSlotUploader from './PhotoSlotUploader';
 
 const CITIES = ['Bengaluru', 'Mumbai', 'Delhi NCR', 'Hyderabad', 'Pune', 'Chennai', 'Kolkata', 'Ahmedabad'];
 const CATEGORIES = ['Hoarding', 'Digital LED', 'Unipole', 'Gantry', 'Bus Shelter', 'Mall Facade'];
@@ -9,6 +10,20 @@ const LIGHTING_OPTS = ['Frontlit', 'Backlit', 'Digital LED', 'Non-lit'];
 const TRAFFIC_OPTS = ['Premium', 'High', 'Medium'];
 const OWNER_TYPES = ['Media Agency', 'Individual Property Owner', 'Commercial Building', 'Housing Society'];
 const PERMIT_STATUSES = ['Verified Permit', 'Self-Declared'];
+
+function extractSlotUrls(board) {
+  const map = { day: '', night: '', longshot: '' };
+  if (Array.isArray(board.photos) && board.photos.length > 0) {
+    for (const p of board.photos) {
+      if (p && p.slot && p.url && map[p.slot] !== undefined) {
+        map[p.slot] = p.url;
+      }
+    }
+  } else if (board.image_url) {
+    map.day = board.image_url;
+  }
+  return map;
+}
 
 export default function EditBillboardModal({ board, onClose, onUpdated }) {
   const [form, setForm] = useState({
@@ -32,6 +47,10 @@ export default function EditBillboardModal({ board, onClose, onUpdated }) {
     longitude: board.longitude ?? '',
     description: board.description || ''
   });
+
+  const [existingUrls, setExistingUrls] = useState(() => extractSlotUrls(board));
+  const [photoFiles, setPhotoFiles] = useState({ day: null, night: null, longshot: null });
+  const [removedSlots, setRemovedSlots] = useState({ day: false, night: false, longshot: false });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -40,17 +59,24 @@ export default function EditBillboardModal({ board, onClose, onUpdated }) {
     setError('');
     setSaving(true);
     try {
-      const { billboard } = await api.updateBillboard(board.id, {
-        ...form,
-        width_ft: Number(form.width_ft),
-        height_ft: Number(form.height_ft),
-        monthly_price: Number(form.monthly_price),
-        printing_cost: Number(form.printing_cost),
-        daily_impressions: Number(form.daily_impressions),
-        min_months: Number(form.min_months),
-        latitude: form.latitude === '' ? null : Number(form.latitude),
-        longitude: form.longitude === '' ? null : Number(form.longitude)
+      const fd = new FormData();
+      Object.entries(form).forEach(([key, val]) => {
+        if (val !== null && val !== undefined) {
+          fd.append(key, String(val));
+        }
       });
+
+      for (const slot of ['day', 'night', 'longshot']) {
+        if (photoFiles[slot]) {
+          fd.append(`image_${slot}`, photoFiles[slot]);
+        } else if (removedSlots[slot]) {
+          fd.append(`remove_${slot}`, 'true');
+        } else if (existingUrls[slot]) {
+          fd.append(`keep_${slot}`, existingUrls[slot]);
+        }
+      }
+
+      const { billboard } = await api.updateBillboard(board.id, fd);
       onUpdated?.(billboard);
       onClose();
     } catch (err) {
@@ -66,7 +92,9 @@ export default function EditBillboardModal({ board, onClose, onUpdated }) {
         <div className="mb-4 flex items-center justify-between border-b pb-3">
           <div>
             <h2 className="text-xl font-bold text-brand-900">Edit Billboard Listing</h2>
-            <p className="text-xs text-slate-500">Update rent, permit details, availability, or exact map pin.</p>
+            <p className="text-xs text-slate-500">
+              Update rent, photos (Day / Night / Long-Shot), permit status, or exact map pin.
+            </p>
           </div>
           <button onClick={onClose} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100">
             <X className="h-5 w-5" />
@@ -121,6 +149,21 @@ export default function EditBillboardModal({ board, onClose, onUpdated }) {
               />
             </div>
           </div>
+
+          {/* 3-Slot Photo Editor */}
+          <PhotoSlotUploader
+            files={photoFiles}
+            existingUrls={existingUrls}
+            onFileSelect={(slot, file) => {
+              setPhotoFiles((prev) => ({ ...prev, [slot]: file }));
+              setRemovedSlots((prev) => ({ ...prev, [slot]: false }));
+            }}
+            onClearSlot={(slot) => {
+              setPhotoFiles((prev) => ({ ...prev, [slot]: null }));
+              setExistingUrls((prev) => ({ ...prev, [slot]: '' }));
+              setRemovedSlots((prev) => ({ ...prev, [slot]: true }));
+            }}
+          />
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>

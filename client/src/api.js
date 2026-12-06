@@ -3,7 +3,9 @@ const ASSET_BASE = API_BASE.endsWith('/api') ? API_BASE.slice(0, -4) : '';
 
 export function getAssetUrl(url) {
   if (!url) return '';
-  if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) return url;
+  if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:') || url.startsWith('blob:')) {
+    return url;
+  }
   return `${ASSET_BASE}${url}`;
 }
 
@@ -53,8 +55,14 @@ export const api = {
   getMyBillboards: () => request('/billboards/mine/list'),
   createBillboard: (formData) => request('/billboards', { method: 'POST', body: formData }),
   updateBillboard: (id, payload) =>
-    request(`/billboards/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+    request(`/billboards/${id}`, {
+      method: 'PATCH',
+      body: payload instanceof FormData ? payload : JSON.stringify(payload)
+    }),
   deleteBillboard: (id) => request(`/billboards/${id}`, { method: 'DELETE' }),
+  getDemoStatus: () => request('/billboards/admin/demo-status'),
+  runDemoAction: (action) =>
+    request('/billboards/admin/demo-action', { method: 'POST', body: JSON.stringify({ action }) }),
 
   // Bookings
   createBooking: (payload) => request('/bookings', { method: 'POST', body: JSON.stringify(payload) }),

@@ -9,6 +9,7 @@ const { requireAuth } = require('../middleware/auth');
 const router = express.Router();
 const uploadDir = path.join(__dirname, '..', '..', 'uploads');
 
+const DEMO_SELLER_IDS = ['user-demo-1', 'user-seller-2'];
 const ALLOWED_OWNER_TYPES = [
   'Media Agency',
   'Individual Property Owner',
@@ -17,7 +18,22 @@ const ALLOWED_OWNER_TYPES = [
 ];
 const ALLOWED_PERMIT_STATUSES = ['Verified Permit', 'Self-Declared'];
 
+const PHOTO_SLOTS = [
+  { key: 'day', field: 'image_day', label: 'Day View' },
+  { key: 'night', field: 'image_night', label: 'Night Lit View' },
+  { key: 'longshot', field: 'image_longshot', label: 'Long-Shot Traffic View' }
+];
+
 let columnsEnsured = false;
+
+function isAdminUser(user) {
+  if (!user || !user.email) return false;
+  const admins = String(process.env.ADMIN_EMAIL || 'startupbillboard@gmail.com')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return admins.includes(String(user.email).toLowerCase());
+}
 
 async function ensureBillboardColumns() {
   if (columnsEnsured) return;
@@ -29,6 +45,7 @@ async function ensureBillboardColumns() {
       ALTER TABLE billboards ADD COLUMN IF NOT EXISTS permit_status TEXT DEFAULT 'Self-Declared';
       ALTER TABLE billboards ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
       ALTER TABLE billboards ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
+      ALTER TABLE billboards ADD COLUMN IF NOT EXISTS image_urls TEXT DEFAULT '[]';
     `);
     columnsEnsured = true;
   } catch (err) {
@@ -42,6 +59,33 @@ function parseCoord(val) {
   return Number.isFinite(n) ? n : null;
 }
 
+function normalizePhotos(rawJson, fallbackImageUrl = '') {
+  let list = [];
+  if (Array.isArray(rawJson)) {
+    list = rawJson;
+  } else if (typeof rawJson === 'string' && rawJson.trim()) {
+    try {
+      const parsed = JSON.parse(rawJson);
+      if (Array.isArray(parsed)) list = parsed;
+    } catch (_err) {
+      list = [];
+    }
+  }
+
+  const cleaned = list
+    .filter((item) => item && item.url && String(item.url).trim())
+    .map((item) => ({
+      slot: item.slot || 'day',
+      label: item.label || 'Site Photo',
+      url: String(item.url).trim()
+    }));
+
+  if (cleaned.length === 0 && fallbackImageUrl && String(fallbackImageUrl).trim()) {
+    cleaned.push({ slot: 'day', label: 'Day View', url: String(fallbackImageUrl).trim() });
+  }
+  return cleaned;
+}
+
 async function attachMetadata(boards) {
   if (!Array.isArray(boards) || boards.length === 0) return boards;
   await ensureBillboardColumns();
@@ -52,21 +96,26 @@ async function attachMetadata(boards) {
       owner_type: b.owner_type || 'Media Agency',
       permit_status: b.permit_status || 'Self-Declared',
       latitude: parseCoord(b.latitude),
-      longitude: parseCoord(b.longitude)
+      longitude: parseCoord(b.longitude),
+      photos: normalizePhotos(b.image_urls, b.image_url)
     }));
   }
 
   try {
     const ids = boards.map((b) => b.id);
     const { rows } = await pool.query(
-      'SELECT id, owner_type, permit_status, latitude, longitude FROM billboards WHERE id = ANY($1::text[])',
+      'SELECT id, owner_type, permit_status, latitude, longitude, image_urls, image_url FROM billboards WHERE id = ANY($1::text[])',
       [ids]
     );
     const metaMap = new Map(rows.map((r) => [r.id, r]));
     return boards.map((b) => {
       const m = metaMap.get(b.id);
+      const primaryUrl = (m && m.image_url) || b.image_url || '';
+      const photos = normalizePhotos(m ? m.image_urls : b.image_urls, primaryUrl);
       return {
         ...b,
+        image_url: photos[0]?.url || primaryUrl,
+        photos,
         owner_type: (m && m.owner_type) || b.owner_type || 'Media Agency',
         permit_status: (m && m.permit_status) || b.permit_status || 'Self-Declared',
         latitude: m ? parseCoord(m.latitude) : parseCoord(b.latitude),
@@ -79,7 +128,8 @@ async function attachMetadata(boards) {
       owner_type: b.owner_type || 'Media Agency',
       permit_status: b.permit_status || 'Self-Declared',
       latitude: parseCoord(b.latitude),
-      longitude: parseCoord(b.longitude)
+      longitude: parseCoord(b.longitude),
+      photos: normalizePhotos(b.image_urls, b.image_url)
     }));
   }
 }
@@ -92,6 +142,20 @@ const upload = multer({
     else cb(new Error('Only JPG, PNG, WEBP, or GIF images up to 5MB are allowed.'));
   }
 });
+
+const photoUploadFields = upload.fields([
+  { name: 'image', maxCount: 1 },
+  { name: 'image_day', maxCount: 1 },
+  { name: 'image_night', maxCount: 1 },
+  { name: 'image_longshot', maxCount: 1 }
+]);
+
+function optionalPhotoUpload(req, res, next) {
+  if (req.is('multipart/form-data')) {
+    return photoUploadFields(req, res, next);
+  }
+  return next();
+}
 
 async function saveUploadedImage(file) {
   const ext = path.extname(file.originalname).toLowerCase() || '.jpg';
@@ -122,6 +186,106 @@ async function saveUploadedImage(file) {
   fs.writeFileSync(path.join(uploadDir, fileName), file.buffer);
   return `/uploads/${fileName}`;
 }
+
+async function processPhotoSlots(req, existingPhotos = []) {
+  const filesMap = req.files || {};
+  const existingBySlot = new Map(existingPhotos.map((p) => [p.slot, p.url]));
+  const result = [];
+
+  for (const slot of PHOTO_SLOTS) {
+    const uploadedFile =
+      filesMap[slot.field]?.[0] || (slot.key === 'day' ? filesMap.image?.[0] : null);
+    const keepKey = `keep_${slot.key}`;
+    const removeKey = `remove_${slot.key}`;
+
+    if (uploadedFile) {
+      const url = await saveUploadedImage(uploadedFile);
+      result.push({ slot: slot.key, label: slot.label, url });
+    } else if (req.body[removeKey] === 'true') {
+      // Explicitly removed by seller
+      continue;
+    } else if (req.body[keepKey] && String(req.body[keepKey]).trim()) {
+      result.push({ slot: slot.key, label: slot.label, url: String(req.body[keepKey]).trim() });
+    } else if (existingBySlot.has(slot.key) && req.body[keepKey] === undefined) {
+      result.push({ slot: slot.key, label: slot.label, url: existingBySlot.get(slot.key) });
+    }
+  }
+
+  if (result.length === 0 && req.body.image_url && String(req.body.image_url).trim()) {
+    result.push({ slot: 'day', label: 'Day View', url: String(req.body.image_url).trim() });
+  }
+
+  return result;
+}
+
+// GET /api/billboards/admin/demo-status — Check if dead demo listings exist (admin only)
+router.get('/admin/demo-status', requireAuth, async (req, res, next) => {
+  try {
+    const admin = isAdminUser(req.user);
+    if (!admin) return res.json({ is_admin: false, demo_count: 0, real_count: 0 });
+
+    const pool = getPool();
+    if (!pool) return res.json({ is_admin: true, demo_count: 0, real_count: 0 });
+
+    const { rows } = await pool.query(
+      `SELECT
+        COUNT(*) FILTER (WHERE seller_id = ANY($1::text[]))::int AS demo_count,
+        COUNT(*) FILTER (WHERE NOT (seller_id = ANY($1::text[])))::int AS real_count
+       FROM billboards`,
+      [DEMO_SELLER_IDS]
+    );
+
+    res.json({
+      is_admin: true,
+      demo_count: rows[0]?.demo_count || 0,
+      real_count: rows[0]?.real_count || 0
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/billboards/admin/demo-action — Delete or Claim dead demo listings (admin only)
+router.post('/admin/demo-action', requireAuth, async (req, res, next) => {
+  try {
+    if (!isAdminUser(req.user)) {
+      return res.status(403).json({ error: 'Only platform admins can manage demo listings.' });
+    }
+    const pool = getPool();
+    if (!pool) return res.status(503).json({ error: 'Requires PostgreSQL.' });
+
+    const action = String(req.body.action || '').trim();
+    if (action === 'delete') {
+      const { rowCount } = await pool.query(
+        'DELETE FROM billboards WHERE seller_id = ANY($1::text[])',
+        [DEMO_SELLER_IDS]
+      );
+      return res.json({ ok: true, action: 'delete', affected: rowCount });
+    }
+
+    if (action === 'claim') {
+      const adminUser = await db.findUserById(req.user.id);
+      const { rowCount } = await pool.query(
+        `UPDATE billboards
+         SET seller_id = $1,
+             seller_name = $2,
+             seller_phone = COALESCE(NULLIF($3, ''), seller_phone)
+         WHERE seller_id = ANY($4::text[])`,
+        [
+          req.user.id,
+          (adminUser && adminUser.name) || 'BoardBazaar Verified',
+          (adminUser && adminUser.phone) || '',
+          DEMO_SELLER_IDS
+        ]
+      );
+      return res.json({ ok: true, action: 'claim', affected: rowCount });
+    }
+
+    return res.status(400).json({ error: 'Action must be "delete" or "claim".' });
+  } catch (err) {
+    next(err);
+  }
+});
 
 // GET /api/billboards
 router.get('/', async (req, res, next) => {
@@ -218,14 +382,14 @@ router.get('/:id', async (req, res, next) => {
   }
 });
 
-// POST /api/billboards
-router.post('/', requireAuth, upload.single('image'), async (req, res, next) => {
+// POST /api/billboards — Create listing with up to 3 photos (Day, Night, Long-Shot)
+router.post('/', requireAuth, photoUploadFields, async (req, res, next) => {
   try {
     const {
       title, category, city, locality, landmark,
       width_ft, height_ft, monthly_price, lighting,
       traffic, daily_impressions, min_months, printing_cost,
-      description, image_url, seller_phone,
+      description, seller_phone,
       owner_type = 'Media Agency',
       permit_status = 'Self-Declared',
       latitude,
@@ -258,9 +422,8 @@ router.post('/', requireAuth, upload.single('image'), async (req, res, next) => 
       );
     }
 
-    const uploadedPath = req.file
-      ? await saveUploadedImage(req.file)
-      : (image_url || '').trim();
+    const photos = await processPhotoSlots(req, []);
+    const primaryImageUrl = photos[0]?.url || '';
 
     const created = await db.createBillboard({
       id: `bb-${uuidv4().slice(0, 8)}`,
@@ -286,7 +449,7 @@ router.post('/', requireAuth, upload.single('image'), async (req, res, next) => 
       latitude: lat,
       longitude: lng,
       description: (description || '').trim(),
-      image_url: uploadedPath,
+      image_url: primaryImageUrl,
       seller_name: seller ? seller.name : req.user.name,
       seller_phone: contactPhone,
       created_at: new Date().toISOString()
@@ -296,9 +459,10 @@ router.post('/', requireAuth, upload.single('image'), async (req, res, next) => 
     if (pool) {
       await pool.query(
         `UPDATE billboards
-         SET owner_type = $1, permit_status = $2, latitude = $3, longitude = $4
-         WHERE id = $5`,
-        [safeOwnerType, safePermitStatus, lat, lng, created.id]
+         SET owner_type = $1, permit_status = $2, latitude = $3, longitude = $4,
+             image_urls = $5, image_url = $6
+         WHERE id = $7`,
+        [safeOwnerType, safePermitStatus, lat, lng, JSON.stringify(photos), primaryImageUrl, created.id]
       );
     }
 
@@ -308,7 +472,9 @@ router.post('/', requireAuth, upload.single('image'), async (req, res, next) => 
         owner_type: safeOwnerType,
         permit_status: safePermitStatus,
         latitude: lat,
-        longitude: lng
+        longitude: lng,
+        image_url: primaryImageUrl,
+        photos
       }
     });
   } catch (err) {
@@ -316,16 +482,27 @@ router.post('/', requireAuth, upload.single('image'), async (req, res, next) => 
   }
 });
 
-// PATCH /api/billboards/:id — Full Seller Edit + Availability + Map Pin
-router.patch('/:id', requireAuth, async (req, res, next) => {
+// PATCH /api/billboards/:id — Edit listing details, map pin, availability, AND/OR 3 photos
+router.patch('/:id', requireAuth, optionalPhotoUpload, async (req, res, next) => {
   try {
-    const board = await db.getBillboardById(req.params.id);
-    if (!board) return res.status(404).json({ error: 'Billboard not found.' });
-    if (board.seller_id !== req.user.id) {
+    const rawBoard = await db.getBillboardById(req.params.id);
+    if (!rawBoard) return res.status(404).json({ error: 'Billboard not found.' });
+    if (rawBoard.seller_id !== req.user.id) {
       return res.status(403).json({ error: 'You can only edit your own billboard listings.' });
     }
 
-    const updated = await db.updateBillboard(req.params.id, req.body);
+    const [board] = await attachMetadata([rawBoard]);
+    const isMultipart = req.is('multipart/form-data');
+
+    const normalizedAvailable =
+      req.body.available === undefined
+        ? undefined
+        : req.body.available === true || req.body.available === 'true';
+
+    const basePatch = { ...req.body };
+    if (normalizedAvailable !== undefined) basePatch.available = normalizedAvailable;
+
+    const updated = await db.updateBillboard(req.params.id, basePatch);
 
     const pool = getPool();
     if (pool) {
@@ -355,8 +532,8 @@ router.patch('/:id', requireAuth, async (req, res, next) => {
         }
       }
 
-      if (req.body.available !== undefined) {
-        values.push(Boolean(req.body.available));
+      if (normalizedAvailable !== undefined) {
+        values.push(normalizedAvailable);
         setParts.push(`available = $${values.length}`);
       }
       if (req.body.owner_type && ALLOWED_OWNER_TYPES.includes(req.body.owner_type)) {
@@ -374,6 +551,15 @@ router.patch('/:id', requireAuth, async (req, res, next) => {
       if (req.body.longitude !== undefined) {
         values.push(parseCoord(req.body.longitude));
         setParts.push(`longitude = $${values.length}`);
+      }
+
+      if (isMultipart) {
+        const nextPhotos = await processPhotoSlots(req, board.photos || []);
+        const primaryUrl = nextPhotos[0]?.url || '';
+        values.push(JSON.stringify(nextPhotos));
+        setParts.push(`image_urls = $${values.length}`);
+        values.push(primaryUrl);
+        setParts.push(`image_url = $${values.length}`);
       }
 
       if (setParts.length > 0) {

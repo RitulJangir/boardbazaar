@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import BillboardThumb from './BillboardThumb';
 import { BillboardMap, getGoogleMapsUrl } from './BillboardMap';
-import { api, formatINR } from '../api';
+import { api, formatINR, getAssetUrl } from '../api';
 
 export default function BillboardDetailModal({
   board,
@@ -16,6 +16,13 @@ export default function BillboardDetailModal({
   onStartChat,
   onUserUpdated
 }) {
+  const photos = Array.isArray(board.photos) && board.photos.length > 0
+    ? board.photos
+    : board.image_url
+    ? [{ slot: 'day', label: 'Day View', url: board.image_url }]
+    : [];
+
+  const [activePhotoIdx, setActivePhotoIdx] = useState(0);
   const [campaignName, setCampaignName] = useState('');
   const [companyName, setCompanyName] = useState(user?.company || '');
   const [buyerPhone, setBuyerPhone] = useState(user?.phone || '');
@@ -39,6 +46,8 @@ export default function BillboardDetailModal({
   const gstAmount = Math.round((rentSubtotal + printingTotal) * 0.18);
   const grandTotal = rentSubtotal + printingTotal + gstAmount;
 
+  const activePhoto = photos[activePhotoIdx] || null;
+
   const handleBook = async (e) => {
     e.preventDefault();
     if (!user) {
@@ -52,7 +61,7 @@ export default function BillboardDetailModal({
       if (!user.phone) {
         const digits = String(buyerPhone || '').replace(/\D/g, '');
         if (digits.length < 10) {
-          setError('Please enter a valid 10-digit mobile number to confirm booking.');
+          setError('Please enter a valid 10-digit mobile number to request booking.');
           setLoading(false);
           return;
         }
@@ -109,8 +118,50 @@ export default function BillboardDetailModal({
         <div className="grid grid-cols-1 gap-6 p-6 lg:grid-cols-5">
           {/* Left details */}
           <div className="space-y-4 lg:col-span-3">
-            <div className="overflow-hidden rounded-xl border">
-              <BillboardThumb board={board} className="h-64 w-full" />
+            {/* Multi-Angle Photo Gallery */}
+            <div className="space-y-2">
+              <div className="relative overflow-hidden rounded-xl border bg-slate-100">
+                {activePhoto ? (
+                  <>
+                    <img
+                      src={getAssetUrl(activePhoto.url)}
+                      alt={`${board.title} — ${activePhoto.label}`}
+                      className="h-64 w-full object-cover"
+                    />
+                    <span className="absolute left-3 bottom-3 rounded-md bg-slate-900/80 px-2.5 py-1 text-xs font-semibold text-white">
+                      {activePhoto.label}
+                    </span>
+                  </>
+                ) : (
+                  <BillboardThumb board={board} className="h-64 w-full" />
+                )}
+              </div>
+
+              {photos.length > 1 && (
+                <div className="grid grid-cols-3 gap-2">
+                  {photos.map((p, idx) => (
+                    <button
+                      key={`${p.slot}-${idx}`}
+                      type="button"
+                      onClick={() => setActivePhotoIdx(idx)}
+                      className={`overflow-hidden rounded-lg border-2 text-left transition ${
+                        idx === activePhotoIdx
+                          ? 'border-brand-900 ring-1 ring-brand-900'
+                          : 'border-slate-200 opacity-80 hover:opacity-100'
+                      }`}
+                    >
+                      <img
+                        src={getAssetUrl(p.url)}
+                        alt={p.label}
+                        className="h-14 w-full object-cover"
+                      />
+                      <div className="bg-white px-2 py-1 text-[10px] font-bold text-slate-700 truncate">
+                        {p.label}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600">
@@ -148,7 +199,6 @@ export default function BillboardDetailModal({
               </div>
             </div>
 
-            {/* Interactive Location Map */}
             <div>
               <h3 className="mb-1.5 text-sm font-bold text-slate-900">Site Location Map</h3>
               <BillboardMap
@@ -327,7 +377,7 @@ export default function BillboardDetailModal({
                   <span>{formatINR(gstAmount)}</span>
                 </div>
                 <div className="flex justify-between border-t pt-1.5 text-sm font-bold text-brand-900">
-                  <span>Total Payable</span>
+                  <span>Estimated Total</span>
                   <span>{formatINR(grandTotal)}</span>
                 </div>
               </div>
@@ -338,8 +388,12 @@ export default function BillboardDetailModal({
                 className="flex w-full items-center justify-center gap-2 rounded-lg bg-brand-600 py-2.5 text-sm font-semibold text-white hover:bg-brand-500 disabled:cursor-not-allowed disabled:bg-slate-400"
               >
                 <Calendar className="h-4 w-4" />
-                {!board.available ? 'Currently Booked' : loading ? 'Confirming...' : user ? 'Confirm Rental Booking' : 'Log in to Book'}
+                {!board.available ? 'Currently Booked' : loading ? 'Submitting Request...' : user ? 'Request Rental Booking' : 'Log in to Request Booking'}
               </button>
+
+              <p className="text-center text-[11px] text-slate-500">
+                Sent as <strong>Pending Approval</strong>. The seller verifies offline availability before locking the site.
+              </p>
             </form>
           </div>
         </div>

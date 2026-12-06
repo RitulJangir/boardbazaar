@@ -1,6 +1,5 @@
-// Lightweight zero-dependency email notifier using Node's built-in fetch().
-// Supports Brevo (free 300 emails/day, works directly with startupbillboard@gmail.com)
-// or Resend. If no API key is configured, skips silently without breaking requests.
+// Zero-dependency transactional email notifier using Node's built-in fetch().
+// Supports Brevo (free 300 emails/day with startupbillboard@gmail.com) or Resend.
 
 const DEFAULT_FROM_EMAIL = process.env.MAIL_FROM_EMAIL || 'startupbillboard@gmail.com';
 const DEFAULT_FROM_NAME = process.env.MAIL_FROM_NAME || 'BoardBazaar';
@@ -123,22 +122,51 @@ function notifyNewChatMessage({ recipientEmail, senderName, billboardTitle, mess
 function notifyNewBooking({ sellerEmail, buyerName, campaignName, billboardTitle, startDate, months, grandTotal }) {
   const formattedTotal = '₹' + Number(grandTotal || 0).toLocaleString('en-IN');
   const html = wrapEmail(
-    `New Rental Booking: ${billboardTitle}`,
-    `<p><strong>${escapeHtml(buyerName || 'An advertiser')}</strong> booked your billboard on BoardBazaar.</p>
+    `Action Required: Booking Request for ${billboardTitle}`,
+    `<p><strong>${escapeHtml(buyerName || 'An advertiser')}</strong> requested to book your billboard on BoardBazaar.</p>
      <ul style="padding-left:18px;">
+       <li><strong>Status:</strong> Pending Your Approval</li>
        <li><strong>Campaign:</strong> ${escapeHtml(campaignName)}</li>
        <li><strong>Start Date:</strong> ${escapeHtml(startDate)} (${escapeHtml(months)} month(s))</li>
        <li><strong>Estimated Total (incl. GST):</strong> ${escapeHtml(formattedTotal)}</li>
      </ul>
-     <p>Log in to Seller Hub to review details and connect with the buyer.</p>`,
-    'Open Seller Hub',
+     <p>Open <strong>Seller Hub</strong> to check availability and <strong>Approve</strong> or <strong>Reject</strong> this request.</p>`,
+    'Review & Approve in Seller Hub',
     '/'
   );
   return sendEmail({
     to: sellerEmail,
-    subject: `New Booking Received — ${billboardTitle}`,
+    subject: `Booking Request (Pending Approval) — ${billboardTitle}`,
     html,
-    text: `New booking for ${billboardTitle} by ${buyerName}. Campaign: ${campaignName}, Start: ${startDate}, Total: ${formattedTotal}. View at ${APP_URL}`
+    text: `New booking request for ${billboardTitle} by ${buyerName}. Campaign: ${campaignName}, Start: ${startDate}, Total: ${formattedTotal}. Review in Seller Hub at ${APP_URL}`
+  });
+}
+
+function notifyBookingStatusUpdate({ buyerEmail, buyerName, billboardTitle, campaignName, status }) {
+  const isApproved = status === 'Approved' || status === 'Confirmed';
+  const headline = isApproved
+    ? `Booking Approved: ${billboardTitle}`
+    : status === 'Rejected'
+    ? `Booking Declined: ${billboardTitle}`
+    : `Booking Updated (${status}): ${billboardTitle}`;
+
+  const message = isApproved
+    ? `<p>Hi ${escapeHtml(buyerName)},</p>
+       <p>Good news! The media owner has <strong>approved</strong> your campaign booking <strong>"${escapeHtml(campaignName)}"</strong> for <strong>${escapeHtml(billboardTitle)}</strong>.</p>
+       <p>Open BoardBazaar Chat to finalize artwork, municipal permit copies, and GST invoicing.</p>`
+    : status === 'Rejected'
+    ? `<p>Hi ${escapeHtml(buyerName)},</p>
+       <p>The media owner could not approve your booking request for <strong>${escapeHtml(billboardTitle)}</strong> (likely due to offline scheduling conflict).</p>
+       <p>You can browse other available sites nearby or post a Bulk Campaign Requirement for instant seller pitches.</p>`
+    : `<p>Hi ${escapeHtml(buyerName)},</p>
+       <p>Your booking <strong>"${escapeHtml(campaignName)}"</strong> for <strong>${escapeHtml(billboardTitle)}</strong> has been marked <strong>${escapeHtml(status)}</strong>.</p>`;
+
+  const html = wrapEmail(headline, message, 'View My Rentals', '/');
+  return sendEmail({
+    to: buyerEmail,
+    subject: headline,
+    html,
+    text: `${headline} — Campaign: ${campaignName}. Check your rentals at ${APP_URL}`
   });
 }
 
@@ -189,6 +217,7 @@ module.exports = {
   sendEmail,
   notifyNewChatMessage,
   notifyNewBooking,
+  notifyBookingStatusUpdate,
   notifyNewCampaignPitch,
   notifyNewRawProperty
 };

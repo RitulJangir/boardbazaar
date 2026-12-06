@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { X, Upload, ShieldCheck, MapPin } from 'lucide-react';
+import { X, ShieldCheck, MapPin } from 'lucide-react';
 import { api } from '../api';
 import { BillboardMap } from './BillboardMap';
+import PhotoSlotUploader from './PhotoSlotUploader';
 
 const CITIES = ['Bengaluru', 'Mumbai', 'Delhi NCR', 'Hyderabad', 'Pune', 'Chennai', 'Kolkata', 'Ahmedabad'];
 const CATEGORIES = ['Hoarding', 'Digital LED', 'Unipole', 'Gantry', 'Bus Shelter', 'Mall Facade'];
@@ -30,10 +31,9 @@ export default function PostBillboardModal({ user, onClose, onCreated, onUserUpd
     seller_phone: user?.phone || '',
     latitude: '',
     longitude: '',
-    description: '',
-    image_url: ''
+    description: ''
   });
-  const [imageFile, setImageFile] = useState(null);
+  const [photoFiles, setPhotoFiles] = useState({ day: null, night: null, longshot: null });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -55,9 +55,9 @@ export default function PostBillboardModal({ user, onClose, onCreated, onUserUpd
           fd.append(key, String(val));
         }
       });
-      if (imageFile) {
-        fd.append('image', imageFile);
-      }
+      if (photoFiles.day) fd.append('image_day', photoFiles.day);
+      if (photoFiles.night) fd.append('image_night', photoFiles.night);
+      if (photoFiles.longshot) fd.append('image_longshot', photoFiles.longshot);
 
       const { billboard } = await api.createBillboard(fd);
 
@@ -81,7 +81,7 @@ export default function PostBillboardModal({ user, onClose, onCreated, onUserUpd
           <div>
             <h2 className="text-xl font-bold text-brand-900">Post a Billboard</h2>
             <p className="text-xs text-slate-500">
-              List your erected hoarding, LED screen, or unipole with exact map pin &amp; permit details.
+              List your erected hoarding, LED screen, or unipole with up to 3 site angles &amp; exact map pin.
             </p>
           </div>
           <button onClick={onClose} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100">
@@ -139,6 +139,13 @@ export default function PostBillboardModal({ user, onClose, onCreated, onUserUpd
               />
             </div>
           </div>
+
+          {/* 3-Slot OOH Photo Uploader */}
+          <PhotoSlotUploader
+            files={photoFiles}
+            onFileSelect={(slot, file) => setPhotoFiles((prev) => ({ ...prev, [slot]: file }))}
+            onClearSlot={(slot) => setPhotoFiles((prev) => ({ ...prev, [slot]: null }))}
+          />
 
           {/* Interactive Map Pin Drop */}
           <div className="rounded-xl border bg-slate-50 p-3.5">
@@ -305,20 +312,6 @@ export default function PostBillboardModal({ user, onClose, onCreated, onUserUpd
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Site Photo (JPG / PNG / WEBP, max 5MB)</label>
-            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 px-4 py-4 text-sm text-slate-600 hover:border-brand-500">
-              <Upload className="h-4 w-4 text-brand-600" />
-              <span>{imageFile ? imageFile.name : 'Click to upload billboard photo'}</span>
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp,image/gif"
-                className="hidden"
-                onChange={(e) => setImageFile(e.target.files?.[0] || null)}
-              />
-            </label>
           </div>
 
           <div>
